@@ -155,7 +155,8 @@ static bool g_padHideWithController = true;
 static std::string g_padSkin = "skin_fbaonline";
 static SDL_Renderer* g_ren = nullptr;
 static float g_uiScale = 1.f;           // điểm màn hình / điểm giao diện ảo (giao diện thiết kế cho cửa sổ ~1280 x 600)
-static bool g_mouseSwallow = false;     // ngón tay đang bấm phím ảo => bỏ chuột giả lập của ngón đó
+static bool g_mouseSwallow = false;
+static ImVec4 g_editPanel(0, 0, 0, 0);   // vùng bảng chỉnh phím (toạ độ giao diện ảo): chạm vào đó không kéo nút bên dưới     // ngón tay đang bấm phím ảo => bỏ chuột giả lập của ngón đó
 /** Thư mục skin: Documents/skins/<tên> (tải về) -> skin đi kèm app -> skin mặc định. */
 static std::vector<std::string> padSkinDirs() {
     std::string data = joinPath(A.base, "data");
@@ -325,6 +326,7 @@ static void leaveGame() {
     A.menuOpen = A.showDip = A.showCheat = A.showCombo = A.showMacro = false;
 #ifdef FBA_IOS
     iosKeepAwake(false);
+    if (g_pad.editing()) g_pad.setEditing(false);
     g_pad.releaseAll();
 #endif
 }
@@ -1772,6 +1774,7 @@ static void uiGameOverlay(int W, int H, float top) {
 #ifdef FBA_IOS
     // phím gộp / macro / gán phím của bản PC gắn với bàn phím: chưa có trên iPhone
     items.erase(std::remove_if(items.begin(), items.end(), [](const It& it) { return it.act == 7 || it.act == 8 || it.act == 9; }), items.end());
+    items.insert(items.end() - 1, It{"menu_icons/keymap.png", "Chỉnh phím ảo", 12, false, false});
 #endif
     const int cols = 6;
     float gap = 10, tw = (mw - 36 - gap * (cols - 1)) / cols;
@@ -1795,6 +1798,9 @@ static void uiGameOverlay(int W, int H, float top) {
         case 9: openPanel(P_KEYS); break;
         case 10: openPanel(P_TURBO); break;
         case 11: leaveGame(); ImGui::End(); return;
+#ifdef FBA_IOS
+        case 12: g_pad.setEditing(true); A.menuOpen = false; break;   // kéo thả phím ảo
+#endif
     }
     {   // tỉ lệ màn hình (F9)
         ImGui::Dummy(ImVec2(0, 2));
@@ -2130,14 +2136,19 @@ int main(int, char**) {
             if (ev.type == SDL_APP_DIDENTERFOREGROUND && A.screen == App::PLAYING && !A.game.netActive() && !A.menuOpen) Engine::get().setPaused(false);
             bool padLive = A.screen == App::PLAYING && !A.menuOpen && !g_chatInput;
             if (ev.type == SDL_FINGERDOWN || ev.type == SDL_FINGERMOTION || ev.type == SDL_FINGERUP) {
-                if (padLive) g_pad.handle(ev);
+                ImVec2 ds = ImGui::GetIO().DisplaySize;
+                float vx = ev.tfinger.x * ds.x, vy = ev.tfinger.y * ds.y;
+                bool onPanel = g_pad.editing() && vx >= g_editPanel.x && vx <= g_editPanel.z && vy >= g_editPanel.y && vy <= g_editPanel.w;
+                if (padLive && !(onPanel && ev.type == SDL_FINGERDOWN)) g_pad.handle(ev);
                 continue;   // ImGui nhận chạm qua chuột giả lập của SDL
             }
             if (ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP || ev.type == SDL_MOUSEMOTION) {
                 int mx = ev.type == SDL_MOUSEMOTION ? ev.motion.x : ev.button.x, my = ev.type == SDL_MOUSEMOTION ? ev.motion.y : ev.button.y;
                 if (ev.type == SDL_MOUSEBUTTONDOWN && padLive) {
                     float sx = 1.f; { int ow, oh, ww, wh; SDL_GetRendererOutputSize(g_ren, &ow, &oh); SDL_GetWindowSize(g_win, &ww, &wh); if (ww > 0) sx = (float)ow / ww; }
-                    g_mouseSwallow = g_pad.hit(mx * sx, my * sx);
+                    float vx = mx / g_uiScale, vy = my / g_uiScale;
+                    bool onPanel = g_pad.editing() && vx >= g_editPanel.x && vx <= g_editPanel.z && vy >= g_editPanel.y && vy <= g_editPanel.w;
+                    g_mouseSwallow = !onPanel && g_pad.hit(mx * sx, my * sx);
                 }
                 bool swallow = g_mouseSwallow;
                 if (ev.type == SDL_MOUSEBUTTONUP) g_mouseSwallow = false;
@@ -2257,6 +2268,82 @@ int main(int, char**) {
                     else { A.turboOn = !A.turboOn; saveTurbo(); toast(A.turboOn ? "Auto click: BẬT" : "Auto click: tắt"); }
                 }
             }
+            // chỉnh phím ảo: thanh công cụ giữa trên (giống Android: Hoàn tác, Mặc định, cỡ nút đang chọn, độ rõ, Xong)
+            if (!g_pad.editing()) g_editPanel = ImVec4(0, 0, 0, 0);
+            if (A.screen == App::PLAYING && g_pad.editing()) {
+                static bool pausedEdit = false;
+                if (!pausedEdit && !A.game.netActive()) { Engine::get().setPaused(true); pausedEdit = true; }
+                // bảng chỉnh giống Android: thanh tiêu đề giữ-kéo để dời cả bảng, nút Thu gọn / Mở
+                static ImVec2 pos(-1, -1);
+                static bool folded = false;
+                const float pw = 330;
+                if (pos.x < 0) pos = ImVec2((W - pw) * .5f, 10);
+                ImGui::SetNextWindowPos(pos);
+                ImGui::SetNextWindowSize(ImVec2(pw, 0));
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::vcol(ui::WHITE, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_Border, ui::vcol(0x2AA9C9));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2);
+                ImGui::Begin("padedit", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
+                { ImVec2 wp = ImGui::GetWindowPos(), wsz = ImGui::GetWindowSize(); g_editPanel = ImVec4(wp.x, wp.y, wp.x + wsz.x, wp.y + wsz.y); }
+                float cw = ImGui::GetContentRegionAvail().x;
+                {   // thanh tiêu đề
+                    ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    float hh = 34, fw = 96;
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    dl->AddRectFilled(p0, ImVec2(p0.x + cw, p0.y + hh), ui::col(0xEAF6FA), 10);
+                    ImGui::InvisibleButton("##drag", ImVec2(cw - fw, hh));
+                    if (ImGui::IsItemActive()) {
+                        ImVec2 d = ImGui::GetIO().MouseDelta;
+                        float wh = ImGui::GetWindowHeight();
+                        pos.x = std::max(0.f, std::min(W - pw, pos.x + d.x));
+                        pos.y = std::max(0.f, std::min(H - wh, pos.y + d.y));
+                    }
+                    dl->AddText(ImVec2(p0.x + 10, p0.y + (hh - ImGui::GetFontSize()) * .5f), ui::col(ui::HEAD), "✥  Giữ kéo để dời bảng");
+                    ImGui::SameLine(0, 0);
+                    ImGui::PushStyleColor(ImGuiCol_Button, 0); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::vcol(0x2AA9C9, .15f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ui::vcol(ui::HEAD));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0);
+                    if (ImGui::Button(folded ? "Mở ›" : "Thu gọn", ImVec2(fw, hh))) folded = !folded;
+                    ImGui::PopStyleVar();
+                    ImGui::PopStyleColor(3);
+                }
+                if (!folded) {
+                    ImGui::Dummy(ImVec2(0, 2));
+                    ui::subText(g_pad.hasSelection() ? ("Đang chọn: " + g_pad.selectedName()).c_str() : "Kéo nút để di chuyển · chạm để chọn một nút");
+                    int sz = (int)std::lround(g_pad.selectedScale() * 100);
+                    ImGui::TextUnformatted(g_pad.hasSelection() ? ("Cỡ nút: " + std::to_string(sz) + "%").c_str() : "Cỡ nút: (chọn một nút)");
+                    if (!g_pad.hasSelection()) ImGui::BeginDisabled();
+                    ImGui::SetNextItemWidth(-1);
+                    static bool sizing = false;
+                    if (ImGui::SliderInt("##psz", &sz, 40, 250, "")) { if (!sizing) { g_pad.pushUndo(); sizing = true; } g_pad.setSelectedScale(sz / 100.f); }
+                    if (!ImGui::IsItemActive()) sizing = false;
+                    if (!g_pad.hasSelection()) ImGui::EndDisabled();
+                    int al = (int)std::lround(g_padAlpha * 100);
+                    ImGui::Text("Độ mờ phím: %d%%", al);
+                    ImGui::SetNextItemWidth(-1);
+                    if (ImGui::SliderInt("##pal", &al, 5, 100, "")) { g_padAlpha = al / 100.f; padSaveCfg(); }
+                    float bw = (cw - 8) / 2;
+                    std::string ut = "↶  Hoàn tác" + (g_pad.undoCount() ? " (" + std::to_string(g_pad.undoCount()) + ")" : std::string());
+                    if (g_pad.undoCount() == 0) ImGui::BeginDisabled();
+                    if (ui::soft(ut.c_str(), ImVec2(bw, 38))) { g_pad.undo(); toast("Đã hoàn tác"); }
+                    if (g_pad.undoCount() == 0) ImGui::EndDisabled();
+                    ImGui::SameLine(0, 8);
+                    if (ui::soft("Mặc định", ImVec2(bw, 38))) g_pad.resetLayout();
+                    if (ui::orange("Xong", ImVec2(cw, 40))) {
+                        int fire = std::min(6, A.game.fireCount() > 0 ? A.game.fireCount() : 4);
+                        A.cfg.set("pad_layout_f" + std::to_string(fire), g_pad.save());
+                        A.cfg.save();
+                        g_pad.setEditing(false);
+                        if (pausedEdit && !A.game.netActive()) Engine::get().setPaused(false);
+                        pausedEdit = false;
+                        toast("Đã lưu vị trí phím ảo");
+                    }
+                }
+                ImGui::End();
+                ImGui::PopStyleVar(2);
+                ImGui::PopStyleColor(2);
+            }
         }
 #endif
         bool showBar = !(g_fullscreen && A.screen == App::PLAYING);
@@ -2334,7 +2421,9 @@ int main(int, char**) {
             int pw = (int)std::lround(W * sc), ph = (int)std::lround(H * sc);
             static int lastW = 0, lastH = 0, lastFire = -1;
             if (g_padDirty || pw != lastW || ph != lastH || A.game.fireCount() != lastFire) {
-                g_pad.layout(pw, ph, A.game.fireCount() > 0 ? A.game.fireCount() : 4, g_padSize);
+                int fire = A.game.fireCount() > 0 ? A.game.fireCount() : 4;
+                if (!g_pad.editing()) g_pad.load(A.cfg.get("pad_layout_f" + std::to_string(std::min(6, fire))));   // vị trí đã chỉnh (theo số nút bắn)
+                g_pad.layout(pw, ph, fire, g_padSize);
                 lastW = pw; lastH = ph; lastFire = A.game.fireCount(); g_padDirty = false;
             }
             g_pad.setOnline(A.game.netActive());
@@ -2349,6 +2438,13 @@ int main(int, char**) {
             static int fr = 0;
             const char* shot = getenv("FBA_SHOT");
             if (getenv("FBA_SIM_MENU") && fr == 300) A.menuOpen = true;
+            if (getenv("FBA_SIM_EDIT")) {   // thử chỉnh phím: bật chế độ chỉnh, kéo nút A sang trái
+                auto fe = [](Uint32 t, float x, float y) { SDL_Event e{}; e.type = t; e.tfinger.fingerId = 7; e.tfinger.x = x; e.tfinger.y = y; SDL_PushEvent(&e); };
+                if (fr == 300) g_pad.setEditing(true);
+                if (fr == 305) fe(SDL_FINGERDOWN, 0.78f, 0.81f);
+                if (fr == 306) fe(SDL_FINGERMOTION, 0.6f, 0.6f);
+                if (fr == 307) fe(SDL_FINGERUP, 0.6f, 0.6f);
+            }
             if (shot && ++fr == (getenv("FBA_SHOT_FRAMES") ? atoi(getenv("FBA_SHOT_FRAMES")) : 30)) {
                 int ow, oh; SDL_GetRendererOutputSize(ren, &ow, &oh);
                 SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 32, SDL_PIXELFORMAT_ARGB8888);

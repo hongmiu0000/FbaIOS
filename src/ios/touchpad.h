@@ -32,8 +32,27 @@ public:
     void setShowFire(bool on) { showFire_ = on; }
     void setOnline(bool on) { online_ = on; }
 
+    // ---- chỉnh phím ảo (giống Android): kéo để dời, chọn nút rồi đổi cỡ, hoàn tác, mặc định ----
+    void setEditing(bool on) { editing_ = on; sel_ = -1; dragF_ = -1; releaseAll(); }
+    bool editing() const { return editing_; }
+    /** Vị trí / cỡ đã chỉnh (theo tỉ lệ màn hình) — lưu trong fbapc.ini theo số nút bắn của game. */
+    std::string save() const;
+    void load(const std::string& s);
+    bool hasSelection() const { return sel_ >= 0; }
+    std::string selectedName() const;
+    float selectedScale() const;
+    void setSelectedScale(float s);
+    void pushUndo();
+    bool undo();
+    int undoCount() const { return (int)undo_.size(); }
+    void resetLayout();
+
 private:
-    struct Ctrl { Id id; float cx = 0, cy = 0, r = 0; bool down = false; };
+    struct Ctrl { Id id; float cx = 0, cy = 0, r = 0; bool down = false; float baseR = 0; };
+    struct Saved { float nx = 0, ny = 0, s = 1; };
+    void applyOverrides();
+    bool editHandle(const SDL_Event& e);
+    Ctrl* find(int id);
     struct Tex { SDL_Texture* t = nullptr; int w = 0, h = 0; };
     const Tex* img(const std::string& name) const;
     bool inside(const Ctrl& c, float x, float y, float slack) const;
@@ -51,6 +70,13 @@ private:
     float knobX_ = 0, knobY_ = 0;
     uint32_t stickBits_ = 0;
     bool taps_[COUNT] = {};
+    std::map<int, Saved> ov_;                 // id -> vị trí / cỡ đã chỉnh
+    std::vector<std::map<int, Saved>> undo_;
+    std::vector<Ctrl> defaults_;              // bố cục mặc định (để "Mặc định" và tính cỡ gốc)
+    bool editing_ = false;
+    int sel_ = -1;
+    SDL_FingerID dragF_ = -1;
+    float dragDx_ = 0, dragDy_ = 0;
 };
 
 }  // namespace fba

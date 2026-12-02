@@ -8,7 +8,7 @@ Lõi **FBNeo cùng commit + cùng bản sửa** với Android / PC (`core/FBNEO_
 - Chơi online: đăng nhập, sảnh, phòng, bạn bè, chat, mời, xem trận, **voice** (giữ nút micro), đổi vị trí PL1–4 (nút PL trên phím ảo), DIP / chơi lại / Cài đặt máy (F2) đồng bộ
 - Cheat (5.960 file cheat đi kèm, đã làm sạch — không còn văng như kovplus), bản vá tải ngầm, xem lại trận
 - Lưu / nạp trạng thái, auto click (nút AUTO), làm mịn Mượt / AI nhẹ, tỉ lệ màn hình
-- **Phím ảo** giống Android: cần gạt, nút A–F theo số nút của game, BẮT ĐẦU / BỎ XU / MENU, PL, AUTO; chỉnh độ rõ + kích thước; tự ẩn khi có tay cầm (tay cầm MFi / Xbox / PS qua Bluetooth dùng được luôn)
+- **Phím ảo** giống Android: cần gạt, nút A–F theo số nút của game, BẮT ĐẦU / BỎ XU / MENU, PL, AUTO; **kéo thả từng nút, đổi cỡ từng nút, hoàn tác, mặc định** (Menu game → Chỉnh phím ảo); chỉnh độ rõ + kích thước; tự ẩn khi có tay cầm (tay cầm MFi / Xbox / PS qua Bluetooth dùng được luôn)
 - Skin phím: Mặc định + FBA Online đi kèm, **tải skin từ máy chủ** (cùng thư mục Drive với Android, có bản zip thì tải 1 file), hoặc tự chép thư mục skin vào `skins/`
 
 ## Chưa có / không làm được

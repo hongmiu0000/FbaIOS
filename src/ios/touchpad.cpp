@@ -77,7 +77,114 @@ void TouchPad::layout(int w, int h, int fire, float k) {
     Ctrl p{PLAYER}; p.r = sr; p.cx = w - side - margin - sr * 1.6f; p.cy = margin + sr * 0.8f;
     Ctrl t{TURBO}; t.r = sr; t.cx = p.cx - sr * 3.2f - 12 * u; t.cy = p.cy;
     ctrls_.push_back(p); ctrls_.push_back(t);
+    for (auto& c : ctrls_) c.baseR = c.r;
+    defaults_ = ctrls_;
+    applyOverrides();
     releaseAll();
+}
+
+TouchPad::Ctrl* TouchPad::find(int id) {
+    for (auto& c : ctrls_) if (c.id == id) return &c;
+    return nullptr;
+}
+
+void TouchPad::applyOverrides() {
+    for (auto& c : ctrls_) {
+        auto it = ov_.find(c.id);
+        if (it == ov_.end()) continue;
+        c.cx = it->second.nx * w_; c.cy = it->second.ny * h_;
+        c.r = c.baseR * it->second.s;
+    }
+}
+
+std::string TouchPad::save() const {
+    std::string s;
+    char b[96];
+    for (auto& kv : ov_) { snprintf(b, sizeof b, "%d:%.4f,%.4f,%.3f;", kv.first, kv.second.nx, kv.second.ny, kv.second.s); s += b; }
+    return s;
+}
+
+void TouchPad::load(const std::string& s) {
+    ov_.clear();
+    size_t p = 0;
+    while (p < s.size()) {
+        size_t e = s.find(';', p);
+        if (e == std::string::npos) e = s.size();
+        int id; Saved v;
+        if (sscanf(s.substr(p, e - p).c_str(), "%d:%f,%f,%f", &id, &v.nx, &v.ny, &v.s) == 4 && id >= 0 && id < COUNT)
+            ov_[id] = {std::max(0.f, std::min(1.f, v.nx)), std::max(0.f, std::min(1.f, v.ny)), std::max(0.4f, std::min(2.5f, v.s))};
+        p = e + 1;
+    }
+    applyOverrides();
+}
+
+static const char* kCtrlNames[] = {"Cần gạt", "Nút A", "Nút B", "Nút C", "Nút D", "Nút E", "Nút F", "Bỏ xu", "Bắt đầu", "Menu", "Đổi PL", "Auto"};
+
+std::string TouchPad::selectedName() const { return sel_ >= 0 && sel_ < COUNT ? kCtrlNames[sel_] : ""; }
+
+float TouchPad::selectedScale() const {
+    if (sel_ < 0) return 1.f;
+    auto it = ov_.find(sel_);
+    return it == ov_.end() ? 1.f : it->second.s;
+}
+
+void TouchPad::setSelectedScale(float s) {
+    Ctrl* c = find(sel_);
+    if (!c) return;
+    Saved& v = ov_[sel_];
+    if (v.nx == 0 && v.ny == 0) { v.nx = c->cx / w_; v.ny = c->cy / h_; }
+    v.s = std::max(0.4f, std::min(2.5f, s));
+    applyOverrides();
+}
+
+void TouchPad::pushUndo() {
+    undo_.push_back(ov_);
+    if (undo_.size() > 40) undo_.erase(undo_.begin());
+}
+
+bool TouchPad::undo() {
+    if (undo_.empty()) return false;
+    ov_ = undo_.back(); undo_.pop_back();
+    ctrls_ = defaults_;
+    applyOverrides();
+    return true;
+}
+
+void TouchPad::resetLayout() {
+    pushUndo();
+    ov_.clear();
+    ctrls_ = defaults_;
+    sel_ = -1;
+}
+
+bool TouchPad::editHandle(const SDL_Event& e) {
+    float x = e.tfinger.x * w_, y = e.tfinger.y * h_;
+    SDL_FingerID f = e.tfinger.fingerId;
+    if (e.type == SDL_FINGERDOWN) {
+        // nút trên cùng trúng ngón tay (duyệt ngược: nút vẽ sau nằm trên)
+        for (int i = (int)ctrls_.size() - 1; i >= 0; --i) {
+            const Ctrl& c = ctrls_[i];
+            bool pill = c.id >= COIN;
+            bool in = pill ? (std::fabs(x - c.cx) <= c.r * 1.8f && std::fabs(y - c.cy) <= c.r * 1.0f) : std::hypot(x - c.cx, y - c.cy) <= c.r * 1.15f;
+            if (!in) continue;
+            pushUndo();
+            sel_ = c.id; dragF_ = f; dragDx_ = c.cx - x; dragDy_ = c.cy - y;
+            return true;
+        }
+        sel_ = -1;
+        return false;
+    }
+    if (f != dragF_) return false;
+    if (e.type == SDL_FINGERUP) { dragF_ = -1; return true; }
+    Ctrl* c = find(sel_);
+    if (!c) return true;
+    float nx = std::max(c->r * 0.5f, std::min(w_ - c->r * 0.5f, x + dragDx_));
+    float ny = std::max(c->r * 0.5f, std::min(h_ - c->r * 0.5f, y + dragDy_));
+    Saved& v = ov_[sel_];
+    float s = ov_.count(sel_) && v.s > 0 ? v.s : 1.f;
+    v = {nx / w_, ny / h_, s};
+    applyOverrides();
+    return true;
 }
 
 bool TouchPad::inside(const Ctrl& c, float x, float y, float slack) const {
@@ -93,6 +200,13 @@ bool TouchPad::inside(const Ctrl& c, float x, float y, float slack) const {
 }
 
 bool TouchPad::hit(float x, float y) const {
+    if (editing_) {
+        for (auto& c : ctrls_) {
+            bool pill = c.id >= COIN;
+            if (pill ? (std::fabs(x - c.cx) <= c.r * 1.8f && std::fabs(y - c.cy) <= c.r * 1.0f) : std::hypot(x - c.cx, y - c.cy) <= c.r * 1.15f) return true;
+        }
+        return false;
+    }
     for (auto& c : ctrls_) {
         if (c.id == STICK && !showFire_) continue;
         if (inside(c, x, y, 1.f)) return true;
@@ -126,6 +240,7 @@ void TouchPad::recalcDown() {
 bool TouchPad::handle(const SDL_Event& e) {
     if (ctrls_.empty()) return false;
     if (e.type != SDL_FINGERDOWN && e.type != SDL_FINGERMOTION && e.type != SDL_FINGERUP) return false;
+    if (editing_) return editHandle(e);
     float x = e.tfinger.x * w_, y = e.tfinger.y * h_;
     SDL_FingerID f = e.tfinger.fingerId;
     if (e.type == SDL_FINGERUP) {
@@ -194,6 +309,8 @@ static void drawFit(SDL_Renderer* ren, SDL_Texture* t, int tw, int th, float x0,
 }
 
 void TouchPad::draw(SDL_Renderer* ren, float alpha, bool online, bool turboOn, int player) const {
+    if (editing_) { online = true; }
+    const bool showFire = showFire_ || editing_;
     Uint8 a = (Uint8)std::max(0.f, std::min(255.f, alpha * 255));
     auto put = [&](const Tex* t, const Tex* pressed, bool down, float x0, float y0, float x1, float y1) {
         if (!t) return;
@@ -205,20 +322,20 @@ void TouchPad::draw(SDL_Renderer* ren, float alpha, bool online, bool turboOn, i
     for (auto& c : ctrls_) {
         switch (c.id) {
             case STICK: {
-                if (!showFire_) break;
+                if (!showFire) break;
                 put(img("ANALOG"), nullptr, false, c.cx - c.r, c.cy - c.r, c.cx + c.r, c.cy + c.r);
                 float kr = c.r * 0.42f, kx = stickHeld_ ? knobX_ : c.cx, ky = stickHeld_ ? knobY_ : c.cy;
                 put(img("ANALOG_2"), nullptr, false, kx - kr, ky - kr, kx + kr, ky + kr);
                 break;
             }
             case FIRE_A: case FIRE_B: case FIRE_C: case FIRE_D: case FIRE_E: case FIRE_F: {
-                if (!showFire_) break;
+                if (!showFire) break;
                 std::string n = std::string("BUTTON_") + (char)('A' + (c.id - FIRE_A));
                 put(img(n), img(n + "_P"), c.down, c.cx - c.r, c.cy - c.r, c.cx + c.r, c.cy + c.r);
                 break;
             }
             case COIN: case START: case MENU: case TURBO: case PLAYER: {
-                if ((c.id == COIN || c.id == START) && !showFire_) break;
+                if ((c.id == COIN || c.id == START) && !showFire) break;
                 if (c.id == PLAYER && !online) break;
                 std::string n = c.id == COIN ? "BUTTON_COIN" : c.id == START ? "BUTTON_START" : c.id == MENU ? "BUTTON_MENU" : c.id == TURBO ? "BUTTON_TURBO" : "BUTTON_PLAYER";
                 if (c.id == PLAYER && player >= 1 && player <= 3) n += std::to_string(player + 1);
@@ -227,6 +344,17 @@ void TouchPad::draw(SDL_Renderer* ren, float alpha, bool online, bool turboOn, i
                 break;
             }
             default: break;
+        }
+        if (editing_) {   // khung quanh từng nút; nút đang chọn màu cam đậm
+            bool pill = c.id >= COIN;
+            float hw = pill ? c.r * 1.75f : c.r * 1.08f, hh = pill ? c.r * 0.95f : c.r * 1.08f;
+            bool selc = c.id == sel_;
+            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(ren, selc ? 255 : 255, selc ? 150 : 255, selc ? 60 : 255, selc ? 255 : 110);
+            for (int k = 0; k < (selc ? 3 : 1); ++k) {
+                SDL_FRect r{c.cx - hw - k, c.cy - hh - k, (hw + k) * 2, (hh + k) * 2};
+                SDL_RenderDrawRectF(ren, &r);
+            }
         }
     }
 }
