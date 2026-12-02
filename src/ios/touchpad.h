@@ -31,6 +31,8 @@ public:
     bool empty() const { return tex_.empty(); }
     void setShowFire(bool on) { showFire_ = on; }
     void setOnline(bool on) { online_ = on; }
+    /** Ảnh riêng cho nút bắn (OpenBOR: BUTTON_OB_1..4); rỗng = BUTTON_A..F. */
+    void setFireImages(const std::vector<std::string>& names) { fireImg_ = names; }
 
     // ---- chỉnh phím ảo (giống Android): kéo để dời, chọn nút rồi đổi cỡ, hoàn tác, mặc định ----
     void setEditing(bool on) { editing_ = on; sel_ = -1; dragF_ = -1; releaseAll(); }
@@ -63,6 +65,7 @@ private:
     std::vector<Ctrl> ctrls_;
     int w_ = 0, h_ = 0, fire_ = 4;
     bool showFire_ = true, online_ = false;
+    std::vector<std::string> fireImg_;
     // ngón tay -> phím đang giữ (STICK theo dõi riêng để kéo được)
     std::map<SDL_FingerID, std::vector<Id>> fingers_;
     SDL_FingerID stickFinger_ = -1;

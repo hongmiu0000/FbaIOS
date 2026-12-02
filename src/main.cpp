@@ -29,6 +29,7 @@
 #include "app/replay.h"
 #include "app/mp4export.h"
 #include "app/patches.h"
+#include "app/savepatch.h"
 #include "app/selfupdate.h"
 #include "app/romdata.h"
 #include "app/rommatch.h"
@@ -149,6 +150,12 @@ static App A;
 // ---------------------------------------------------------------- iOS: phím ảo cảm ứng + màn hình ảo
 static TouchPad g_pad;
 static SkinStore g_skins;
+static SavePatch g_savPatch;          // bản vá full nhân vật OpenBOR
+/** Khoá lưu vị trí phím ảo: OpenBOR riêng, game khác theo số nút bắn. */
+static std::string padLayoutKey() {
+    int fire = A.game.fireCount() > 0 ? A.game.fireCount() : 4;
+    return A.game.pak() ? std::string("pad_layout_ob") : "pad_layout_f" + std::to_string(std::min(6, fire));
+}
 static bool g_padDirty = true;          // cần sắp xếp lại phím (vào game / xoay / đổi cỡ)
 static float g_padAlpha = 0.75f, g_padSize = 1.0f;
 static bool g_padHideWithController = true;
@@ -384,6 +391,12 @@ static std::string prepareHostDat(const std::string& set, const std::string& dat
 }
 
 static void playOffline(const RomEntry& r) {
+    if (r.pak) {   // OpenBOR: nạp thẳng file .pak bằng lõi AnyBOR
+        std::string err = A.game.loadPak(A.paths, r.file);
+        if (!err.empty()) { A.modalMsg = err; return; }
+        enterGame();
+        return;
+    }
     std::string dat = localDat(r.set);
     if (!A.db.has(r.set) && dat.empty() && !g_datErr.empty()) { A.modalMsg = g_datErr; return; }
     auto miss = missingZips(A.db, A.paths.romDir, r.set);
@@ -680,6 +693,7 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
     std::vector<int> idx;
     for (size_t i = 0; i < A.roms.size(); ++i) {
         auto& r = A.roms[i];
+        if (r.pak && !strcmp(id, "create")) continue;   // OpenBOR chưa chơi online được
         if (q.empty() || lower(r.title).find(q) != std::string::npos || lower(r.set).find(q) != std::string::npos) idx.push_back((int)i);
     }
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 6));
@@ -687,7 +701,7 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
     ImGui::PopStyleVar();
     if (idx.empty()) {
         ImGui::Dummy(ImVec2(0, 20));
-        ui::subText(A.roms.empty() ? "Chưa có game. Vào Tệp → Chọn thư mục ROM… (thư mục chứa file .zip), hoặc tải ROM từ Drive."
+        ui::subText(A.roms.empty() ? "Chưa có game. Vào Tệp → Chọn thư mục ROM… (thư mục chứa file .zip / game OpenBOR .pak), hoặc tải ROM từ Drive."
                                    : "Không có game nào khớp \"%s\".", A.search);
     }
     float avail = ImGui::GetContentRegionAvail().x;
@@ -722,7 +736,7 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
                 dl->PushClipRect(ImVec2(tx, p.y), ImVec2(tx + tw, e.y), true);
                 dl->AddText(ImVec2(tx, p.y + 13), ui::col(ui::TEXT), r.title.c_str());
                 const GameMeta* m = A.db.get(r.set);
-                std::string sub = r.set + ".zip";
+                std::string sub = r.set + (r.pak ? ".pak  ·  OpenBOR" : ".zip");
                 if (m && !m->year.empty()) sub += "  ·  " + m->year;
                 if (m && !m->company.empty()) sub += "  ·  " + m->company;
                 if (!r.known) sub += "  ·  hack / đổi tên";
@@ -824,11 +838,79 @@ static void uiDriverPicker() {
 }
 
 /** Bảng thông tin game (showInfo bên Android). */
+#ifdef FBA_IOS
+/** Thẻ thông tin game OpenBOR (.pak): chơi + bản vá full nhân vật (giống thẻ .pak bên Android). */
+static void uiPakInfo(const RomEntry& r) {
+    static std::string checked;
+    if (checked != r.set) { checked = r.set; g_savPatch.check(r.set); }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    gameIcon(dl, ImGui::GetCursorScreenPos(), 64);
+    ImGui::Dummy(ImVec2(64, 64));
+    ImGui::SameLine(0, 14);
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400);
+    ImGui::PushFont(ui::fontBig()); ui::textCol(ui::TEXT, "%s", r.title.c_str()); ImGui::PopFont();
+    ImGui::PopTextWrapPos();
+    ui::badge((r.set + ".pak").c_str(), ui::BLUE_BG, ui::BLUE_FG);
+    ImGui::SameLine(); ui::badge("OpenBOR", 0xD9F2E4, 0x1E7A4C);
+    ImGui::EndGroup();
+    ImGui::Dummy(ImVec2(0, 6));
+    ui::subText("Game OpenBOR chạy bằng lõi AnyBOR (giống app Android), chơi một mình. Phím: Đánh / Nhảy / Chiêu / Đòn 2.\n"
+                "Lưu nhanh (trạng thái) chỉ nạp lại được trước khi thoát app; lưu trong game (chọn nhân vật, màn) giữ bình thường.");
+    ImGui::Dummy(ImVec2(0, 6));
+    // ---- bản vá full nhân vật
+    ui::textCol(ui::HEAD, "Bản vá full nhân vật");
+    auto st = g_savPatch.state();
+    bool mine = g_savPatch.game() == r.set;
+    float hw = (ImGui::GetContentRegionAvail().x - 10) / 2;
+    if (!mine || st == SavePatch::CHECKING) ui::subText("Đang hỏi máy chủ…");
+    else if (st == SavePatch::NONE) ui::subText("Máy chủ chưa có bản vá cho game này.");
+    else if (st == SavePatch::DOWNLOADING) {
+        ImGui::ProgressBar(g_savPatch.progress(), ImVec2(-1, 0), "Đang tải bản vá…");
+        if (ui::soft("Huỷ tải", ImVec2(120, 34))) g_savPatch.cancel();
+    } else if (st == SavePatch::IDLE) ui::subText("…");
+    else {
+        auto h = g_savPatch.hit();
+        if (!h.id.empty()) {
+            ui::subText("%s%s", h.name.c_str(), h.size > 0 ? ("  (" + std::to_string((h.size + 1023) / 1024) + " KB)").c_str() : "");
+            if (SavePatch::targets(A.paths.saves, r.set, false).empty())
+                ui::textCol(0xC77A2E, "Chưa vá được: bấm Chơi ngay, vào game CHỌN NHÂN VẬT, thoát ra rồi vá.");
+            else {
+                bool p1 = SavePatch::patched(A.paths.saves, r.set, h, false), pa = SavePatch::patched(A.paths.saves, r.set, h, true);
+                if (ui::blue(p1 ? "✓ Đã vá 1 core (vá lại)" : "Vá 1 core", ImVec2(hw, 38))) g_savPatch.install(A.paths.saves, false);
+                ImGui::SameLine(0, 10);
+                if (ui::blue(pa ? "✓ Đã vá full core (vá lại)" : "Vá full core", ImVec2(hw, 38))) g_savPatch.install(A.paths.saves, true);
+                ui::subText("Vá 1 core rồi vào game vẫn chưa full nhân vật thì dùng \"Vá full core\". File cũ giữ thành .bak.");
+            }
+        }
+        std::string msg = g_savPatch.message();
+        if (!msg.empty()) ui::textCol(st == SavePatch::ERROR ? 0xD0503A : 0x1E7A4C, "%s", msg.c_str());
+        if (st == SavePatch::ERROR && h.id.empty() && ui::soft("Thử lại", ImVec2(120, 34))) g_savPatch.check(r.set);
+    }
+    ImGui::Dummy(ImVec2(0, 8));
+    float bw = (ImGui::GetContentRegionAvail().x - 10) / 2;
+    if (ui::orange("▶  Chơi ngay", ImVec2(bw, 42)) && st != SavePatch::DOWNLOADING) {
+        ImGui::CloseCurrentPopup();
+        RomEntry x = r;
+        checked.clear();
+        ImGui::EndPopup();
+        playOffline(x);
+        return;
+    }
+    ImGui::SameLine(0, 10);
+    if (ui::soft("Đóng", ImVec2(bw, 42))) { ImGui::CloseCurrentPopup(); checked.clear(); }
+    ImGui::EndPopup();
+}
+#endif
+
 static void uiGameInfo() {
     if (g_infoOpen) { ImGui::OpenPopup("Thông tin game"); g_infoOpen = false; g_ipsSel.clear(); }
     ImGui::SetNextWindowSize(ImVec2(520, 0));
     if (!ImGui::BeginPopupModal("Thông tin game", nullptr, ImGuiWindowFlags_NoResize)) return;
     auto& r = g_info;
+#ifdef FBA_IOS
+    if (r.pak) { uiPakInfo(r); return; }
+#endif
     const GameMeta* m = A.db.get(r.set);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     gameIcon(dl, ImGui::GetCursorScreenPos(), 64);
@@ -2037,6 +2119,9 @@ int main(int, char**) {
 #else
     A.paths.core = joinPath(joinPath(A.base, "cores"), "fbneo_libretro.so");
 #endif
+#if defined(FBA_IOS)
+    A.paths.openborCore = joinPath(joinPath(joinPath(exeDir(), "Frameworks"), "anybor_libretro.framework"), "anybor_libretro");
+#endif
     A.paths.system = joinPath(A.base, "system");
     A.paths.saves = joinPath(A.base, "saves");
     A.paths.romDir = A.cfg.get("rom_dir", joinPath(A.base, "roms"));
@@ -2117,6 +2202,7 @@ int main(int, char**) {
 
 #ifdef FBA_IOS_SIM
     if (const char* ap = getenv("FBA_SIM_AUTOPLAY")) for (auto& r : A.roms) if (r.set == ap) { playOffline(r); break; }
+    if (const char* inf = getenv("FBA_SIM_INFO")) for (auto& r : A.roms) if (r.set == inf) { g_info = r; g_infoOpen = true; break; }
     if (getenv("FBA_SIM_SETTINGS")) A.screen = App::SETTINGS;
     if (getenv("FBA_SIM_ONLINE")) A.screen = App::ONLINE;
 #endif
@@ -2331,8 +2417,7 @@ int main(int, char**) {
                     ImGui::SameLine(0, 8);
                     if (ui::soft("Mặc định", ImVec2(bw, 38))) g_pad.resetLayout();
                     if (ui::orange("Xong", ImVec2(cw, 40))) {
-                        int fire = std::min(6, A.game.fireCount() > 0 ? A.game.fireCount() : 4);
-                        A.cfg.set("pad_layout_f" + std::to_string(fire), g_pad.save());
+                        A.cfg.set(padLayoutKey(), g_pad.save());
                         A.cfg.save();
                         g_pad.setEditing(false);
                         if (pausedEdit && !A.game.netActive()) Engine::get().setPaused(false);
@@ -2422,7 +2507,9 @@ int main(int, char**) {
             static int lastW = 0, lastH = 0, lastFire = -1;
             if (g_padDirty || pw != lastW || ph != lastH || A.game.fireCount() != lastFire) {
                 int fire = A.game.fireCount() > 0 ? A.game.fireCount() : 4;
-                if (!g_pad.editing()) g_pad.load(A.cfg.get("pad_layout_f" + std::to_string(std::min(6, fire))));   // vị trí đã chỉnh (theo số nút bắn)
+                if (!g_pad.editing()) g_pad.load(A.cfg.get(padLayoutKey()));   // vị trí đã chỉnh (theo số nút bắn / OpenBOR)
+                g_pad.setFireImages(A.game.pak() ? std::vector<std::string>{"BUTTON_OB_1", "BUTTON_OB_2", "BUTTON_OB_3", "BUTTON_OB_4"}
+                                                 : std::vector<std::string>{});
                 g_pad.layout(pw, ph, fire, g_padSize);
                 lastW = pw; lastH = ph; lastFire = A.game.fireCount(); g_padDirty = false;
             }

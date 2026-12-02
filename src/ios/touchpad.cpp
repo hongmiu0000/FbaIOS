@@ -15,6 +15,8 @@ static const char* kNames[] = {
     "BUTTON_A_P", "BUTTON_B_P", "BUTTON_C_P", "BUTTON_D_P", "BUTTON_E_P", "BUTTON_F_P",
     "BUTTON_COIN", "BUTTON_COIN_P", "BUTTON_START", "BUTTON_START_P", "BUTTON_MENU", "BUTTON_MENU_P",
     "BUTTON_PLAYER", "BUTTON_PLAYER2", "BUTTON_PLAYER3", "BUTTON_PLAYER4", "BUTTON_TURBO", "BUTTON_TURBO_P",
+    "BUTTON_OB_1", "BUTTON_OB_2", "BUTTON_OB_3", "BUTTON_OB_4",   // OpenBOR: Đánh / Nhảy / Chiêu / Đòn 2
+    "BUTTON_OB_1_P", "BUTTON_OB_2_P", "BUTTON_OB_3_P", "BUTTON_OB_4_P",
 };
 
 void TouchPad::loadSkin(SDL_Renderer* ren, const std::vector<std::string>& dirs) {
@@ -330,7 +332,8 @@ void TouchPad::draw(SDL_Renderer* ren, float alpha, bool online, bool turboOn, i
             }
             case FIRE_A: case FIRE_B: case FIRE_C: case FIRE_D: case FIRE_E: case FIRE_F: {
                 if (!showFire) break;
-                std::string n = std::string("BUTTON_") + (char)('A' + (c.id - FIRE_A));
+                int fi = c.id - FIRE_A;
+                std::string n = fi < (int)fireImg_.size() && img(fireImg_[fi]) ? fireImg_[fi] : std::string("BUTTON_") + (char)('A' + fi);
                 put(img(n), img(n + "_P"), c.down, c.cx - c.r, c.cy - c.r, c.cx + c.r, c.cy + c.r);
                 break;
             }

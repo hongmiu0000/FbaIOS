@@ -18,8 +18,8 @@ private:
     std::map<std::string, GameMeta> m_;
 };
 
-struct RomEntry { std::string set, title, file; bool known = false; };
-/** Quét thư mục ROM: mọi file .zip (bỏ BIOS thường gặp). */
+struct RomEntry { std::string set, title, file; bool known = false; bool pak = false; };
+/** Quét thư mục ROM: mọi file .zip (bỏ BIOS thường gặp) + game OpenBOR .pak (bản iOS). */
 std::vector<RomEntry> scanRoms(const std::string& dir, const GameDb& db);
 
 }  // namespace fba

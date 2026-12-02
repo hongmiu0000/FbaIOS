@@ -22,6 +22,16 @@ std::vector<RomEntry> scanRoms(const std::string& dir, const GameDb& db) {
                                                "cchip", "bubsys", "skns", "namcoc69", "namcoc70", "namcoc75", "neocdz", "spec128"};
     std::vector<RomEntry> out;
     for (auto& n : listDir(dir)) {
+#ifdef FBA_IOS
+        if (endsWithI(n, ".pak")) {   // OpenBOR (lõi AnyBOR): nạp thẳng file .pak
+            RomEntry e;
+            e.set = e.title = stemOf(n);
+            e.file = joinPath(dir, n);
+            e.known = e.pak = true;
+            out.push_back(e);
+            continue;
+        }
+#endif
         if (!endsWithI(n, ".zip")) continue;
         RomEntry e;
         e.set = stemOf(n);

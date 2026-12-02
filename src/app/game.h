@@ -22,10 +22,13 @@ std::vector<CoreOpt> parseOptions(const std::string& s);
 
 class Game {
 public:
-    struct Paths { std::string core, system, saves, romDir, patchCheats; };
+    struct Paths { std::string core, system, saves, romDir, patchCheats, openborCore; };
     /** dat: "" = driver gốc, "//@alias:<drv>" = chạy dưới tên driver, khác = RomData. cheatIni: cheat của chủ phòng (nếu có). */
     std::string load(const Paths& p, const std::string& set, const std::string& dat, const std::string& cheatIni, bool online, bool paused = false);
     void stop();
+    /** Game OpenBOR (.pak, lõi AnyBOR — bản iOS): chơi một mình, 4 nút Đánh / Nhảy / Chiêu / Đòn 2 như Android. */
+    std::string loadPak(const Paths& p, const std::string& pakPath);
+    bool pak() const { return pak_; }
     /** Bản vá IPS chọn cho lần nạp tới (chỉ chơi một mình): thư mục chứa .dat/.ips + tên file .dat được chọn. */
     void setIps(const std::vector<std::string>& dirs, const std::vector<std::string>& selected) { ipsDirs_ = dirs; ipsSel_ = selected; }
     /** Zip thay cho <set>.zip ở lần nạp tới (zip đã tách / ghép bởi RomMatch::repack). */
@@ -78,7 +81,7 @@ private:
     int slotTarget(int ch) const;
     void hostSwitchSlot(int ch);
     void onPmapChanged(const int* old);
-    bool loaded_ = false, netActive_ = false;
+    bool loaded_ = false, netActive_ = false, pak_ = false;
     int netSlot_ = -1, players_ = 2;
     std::string set_, fingerprint_;
     std::vector<int> fireIds_;

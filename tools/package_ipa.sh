@@ -8,6 +8,13 @@ APP=$(find "$ROOT/build" -type d -name FbaOnline.app -path "*Release-iphoneos*" 
 mkdir -p "$APP/Frameworks"
 rm -rf "$APP/Frameworks/fbneo_libretro.framework"
 cp -R "$ROOT/deps/fbneo_libretro.framework" "$APP/Frameworks/"
+# lõi OpenBOR (AnyBOR): dựng ở đây (bước này chạy sau khi lưu đệm deps được khôi phục, ios.yml không cần sửa);
+# dựng hỏng thì vẫn ra .ipa (chỉ thiếu game .pak) — xem log bước "Đóng gói .ipa"
+if [ ! -f "$ROOT/deps/anybor_libretro.framework/anybor_libretro" ]; then
+    bash "$ROOT/core/anybor/build_ios.sh" || echo "::warning::Dựng lõi OpenBOR (AnyBOR) cho iOS bị lỗi — .ipa chưa có lõi OpenBOR"
+fi
+rm -rf "$APP/Frameworks/anybor_libretro.framework"
+[ -f "$ROOT/deps/anybor_libretro.framework/anybor_libretro" ] && cp -R "$ROOT/deps/anybor_libretro.framework" "$APP/Frameworks/"
 rm -rf "$APP/cheats"; unzip -q "$ROOT/ios/cheats.zip" -d "$APP"   # cheat .ini đã làm sạch (giống bản PC)
 cp "$ROOT/ios/icons/"*.png "$APP/"
 rm -rf "$ROOT/dist"; mkdir -p "$ROOT/dist/Payload"

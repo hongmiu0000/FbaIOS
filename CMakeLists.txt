@@ -17,7 +17,7 @@ set(SRC
   src/main.cpp
   src/app/util.cpp src/app/lobby.cpp src/app/room.cpp src/app/game.cpp src/app/gamedb.cpp
   src/app/http.cpp src/app/romcloud.cpp src/app/keys.cpp src/app/voice.cpp src/app/replay.cpp src/app/mp4export.cpp
-  src/app/patches.cpp src/app/selfupdate.cpp src/app/romdata.cpp src/app/rommatch.cpp src/app/aiscale.cpp
+  src/app/patches.cpp src/app/savepatch.cpp src/app/selfupdate.cpp src/app/romdata.cpp src/app/rommatch.cpp src/app/aiscale.cpp
   src/ui/theme.cpp src/ui/avatar.cpp
   src/core/engine.cpp src/core/netplay.cpp src/core/plat.cpp
   src/ios/touchpad.cpp src/ios/skinstore.cpp

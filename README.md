@@ -9,11 +9,12 @@ Lõi **FBNeo cùng commit + cùng bản sửa** với Android / PC (`core/FBNEO_
 - Cheat (5.960 file cheat đi kèm, đã làm sạch — không còn văng như kovplus), bản vá tải ngầm, xem lại trận
 - Lưu / nạp trạng thái, auto click (nút AUTO), làm mịn Mượt / AI nhẹ, tỉ lệ màn hình
 - **Phím ảo** giống Android: cần gạt, nút A–F theo số nút của game, BẮT ĐẦU / BỎ XU / MENU, PL, AUTO; **kéo thả từng nút, đổi cỡ từng nút, hoàn tác, mặc định** (Menu game → Chỉnh phím ảo); chỉnh độ rõ + kích thước; tự ẩn khi có tay cầm (tay cầm MFi / Xbox / PS qua Bluetooth dùng được luôn)
+- **Game OpenBOR (.pak)** bằng lõi AnyBOR (giống Android): chép file .pak vào thư mục `roms/`, phím Đánh / Nhảy / Chiêu / Đòn 2, **bản vá full nhân vật** từ máy chủ (Vá 1 core / Vá full core). Chơi một mình; lưu nhanh chỉ nạp lại được trước khi thoát app
 - Skin phím: Mặc định + FBA Online đi kèm, **tải skin từ máy chủ** (cùng thư mục Drive với Android, có bản zip thì tải 1 file), hoặc tự chép thư mục skin vào `skins/`
 
 ## Chưa có / không làm được
 - Phím gộp, macro (bản PC gắn với bàn phím — cần làm nút riêng trên phím ảo)
-- NES / SNES, OpenBOR (cần thêm lõi — làm sau), PS1 / PS2 / Dreamcast (iOS cấm JIT)
+- NES / SNES (cần thêm lõi — làm sau), PS1 / PS2 / Dreamcast (iOS cấm JIT)
 - Xuất MP4, tự cập nhật trong app (iOS không cho: app báo có bản mới + mở link tải .ipa)
 - Chạy nền lâu: thoát ra ngoài thì online có thể bị ngắt
 

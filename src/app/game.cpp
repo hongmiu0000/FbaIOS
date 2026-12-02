@@ -239,6 +239,27 @@ std::string Game::load(const Paths& p, const std::string& set, const std::string
     return "";
 }
 
+std::string Game::loadPak(const Paths& p, const std::string& pak) {
+    if (p.openborCore.empty() || !fileExists(p.openborCore))
+        return "Bản cài này chưa có lõi OpenBOR (AnyBOR) nên chưa chơi được game .pak.";
+    if (!fileExists(pak)) return "Không tìm thấy file " + pak;
+    set_ = stemOf(pak);
+    fingerprint_.clear();
+    auto& e = Engine::get();
+    std::string err = e.load(p.openborCore, p.system, p.saves, pak, "");
+    writeFile(joinPath(p.saves, "openbor_log.txt"), e.logText());   // nhật ký nạp game (gửi khi cần sửa lỗi)
+    if (!err.empty()) return err;
+    loaded_ = true;
+    pak_ = true;
+    // OpenBOR: Y = đánh, B = nhảy, A = chiêu đặc biệt, X = đòn phụ (giống Systems.consoleButtons bên Android)
+    fireIds_ = {RP_Y, RP_B, RP_A, RP_X};
+    fireNames_ = {"Đánh", "Nhảy", "Chiêu", "Đòn 2"};
+    players_ = 1;
+    e.setPaused(false);
+    e.start();
+    return "";
+}
+
 void Game::stop() {
     if (!loaded_) return;
     auto& e = Engine::get();
@@ -246,6 +267,7 @@ void Game::stop() {
     e.stop();
     if (!runDir_.empty()) { removeTree(runDir_); runDir_.clear(); }   // xoá thư mục chạy tạm
     loaded_ = false;
+    pak_ = false;
     netActive_ = false;
     netSlot_ = -1;
     hostOpts_.clear();
