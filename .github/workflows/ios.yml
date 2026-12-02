@@ -1,4 +1,4 @@
-# Build FBA Online cho iOS trên máy Mac của GitHub (miễn phí) => tải file FbaOnline.ipa ở mục Artifacts của lần chạy.
+# Build FBA Online cho iOS trên máy Mac của GitHub => tải file FbaOnline.ipa ở mục Artifacts của lần chạy.
 # File .ipa CHƯA KÝ: cài bằng Sideloadly / AltStore (ký bằng Apple ID của người cài).
 name: iOS build
 on:
@@ -7,7 +7,7 @@ on:
     branches: [ main ]
 jobs:
   ios:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -17,15 +17,15 @@ jobs:
           path: deps
           key: deps-${{ hashFiles('core/**', 'tools/build_core_ios.sh', 'tools/build_deps_ios.sh') }}
       - name: SDL2 + opus
-        run: tools/build_deps_ios.sh
+        run: bash tools/build_deps_ios.sh
       - name: Lõi FBNeo (iOS)
-        run: '[ -f deps/fbneo_libretro.framework/fbneo_libretro ] || tools/build_core_ios.sh'
+        run: '[ -f deps/fbneo_libretro.framework/fbneo_libretro ] || bash tools/build_core_ios.sh'
       - name: Build app
         run: |
           cmake -S . -B build -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake --build build --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet
       - name: Đóng gói .ipa
-        run: tools/package_ipa.sh
+        run: bash tools/package_ipa.sh
       - uses: actions/upload-artifact@v4
         with:
           name: FbaOnline-ipa
