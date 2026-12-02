@@ -1,0 +1,21 @@
+/* Dữ liệu data/ (ảnh, font, danh sách game…) nhúng thẳng vào app — tools/pack_data.py tạo data.pak */
+#if defined(__APPLE__)
+    .section __TEXT,__const
+    .globl _fba_pak_start
+    .globl _fba_pak_end
+    .p2align 4
+_fba_pak_start:
+    .incbin "@PAK@"
+_fba_pak_end:
+    .byte 0
+#else
+    .section .rodata,"a"
+    .globl fba_pak_start
+    .globl fba_pak_end
+    .balign 16
+fba_pak_start:
+    .incbin "@PAK@"
+fba_pak_end:
+    .byte 0
+    .section .note.GNU-stack,"",%progbits
+#endif
