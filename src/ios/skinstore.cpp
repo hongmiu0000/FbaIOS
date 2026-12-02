@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <set>
 
 #include "../app/http.h"
 #include "../app/json.h"
@@ -27,34 +28,98 @@ SkinStore::~SkinStore() {
     if (dt_.joinable()) dt_.join();
 }
 
+void SkinStore::setCacheDir(const std::string& d) {
+    cache_ = d;
+    makeDirs(joinPath(cache_, "prev"));
+}
+
+static std::vector<RemoteSkin> parseList(const std::string& body, std::string& err) {
+    std::vector<RemoteSkin> out;
+    Json j = Json::parse(body);
+    if (j.type != Json::OBJ) { err = "máy chủ chưa hỗ trợ (cần cập nhật Apps Script)"; return out; }
+    if (!j["error"].str().empty()) err = j["error"].str();
+    auto& a = j["skins"];
+    for (size_t i = 0; i < a.size(); ++i) {
+        RemoteSkin s;
+        s.name = safeName(a[i]["name"].str());
+        s.zip = a[i]["zip"].str();
+        s.preview = a[i]["preview"].str();
+        s.t = a[i]["t"].i64();
+        s.count = (int)a[i]["count"].i64();
+        s.size = a[i]["zsize"].i64() > 0 ? a[i]["zsize"].i64() : a[i]["size"].i64();
+        if (!s.name.empty() && (s.count > 0 || !s.zip.empty() || a[i]["files"].size())) out.push_back(s);
+    }
+    if (!out.empty()) err.clear();
+    return out;
+}
+
+/** Danh sách lần trước (hiện ngay khi mở bảng, máy chủ chậm / lỗi vẫn có để xem). */
+void SkinStore::loadCache() {
+    if (cacheLoaded_ || cache_.empty()) return;
+    cacheLoaded_ = true;
+    std::string err;
+    auto l = parseList(readFile(joinPath(cache_, "list.json")), err);
+    std::lock_guard<std::mutex> lk(mu_);
+    if (list_.empty()) list_ = l;
+}
+
+std::string SkinStore::previewPath(const std::string& name) {
+    if (cache_.empty()) return "";
+    std::string p = joinPath(joinPath(cache_, "prev"), safeName(name) + ".img");
+    return fileSize(p) > 0 ? p : "";
+}
+
+/** Tải ảnh xem trước còn thiếu / đã đổi trên máy chủ (.ver = "idẢnh:t"); skin bị gỡ trên máy chủ => xoá ảnh. */
+void SkinStore::fetchPreviews(const std::vector<RemoteSkin>& list) {
+    if (cache_.empty()) return;
+    std::string dir = joinPath(cache_, "prev");
+    makeDirs(dir);
+    std::set<std::string> keep;
+    std::atomic<bool> no{false};
+    for (auto& s : list) {
+        std::string base = joinPath(dir, safeName(s.name));
+        keep.insert(safeName(s.name) + ".img"); keep.insert(safeName(s.name) + ".ver");
+        if (s.preview.empty()) continue;
+        std::string ver = s.preview + ":" + std::to_string(s.t);
+        if (trim(readFile(base + ".ver")) == ver && fileSize(base + ".img") > 0) continue;
+        std::string err, ct, part = base + ".part";
+        if (httpDownload(driveDirectUrl(s.preview), part, [](uint64_t, uint64_t) {}, no, err, ct) && fileSize(part) > 0 &&
+            !startsWith(ct, "text/html")) {
+            removeTree(base + ".img");
+            renamePath(part, base + ".img");
+            writeFile(base + ".ver", ver);
+            ++prevSerial_;
+        } else removeTree(part);   // lỗi: giữ ảnh cũ
+    }
+    for (auto& n : listDir(dir)) if (!keep.count(n)) removeTree(joinPath(dir, n));
+}
+
+void SkinStore::cleanZips(const std::string& d) {
+    bool img = false;
+    auto files = listDir(d);
+    for (auto& n : files) if (endsWithI(n, ".png") || endsWithI(n, ".webp") || endsWithI(n, ".jpg")) { img = true; break; }
+    if (!img) return;   // chưa bung (chỉ có zip): để nguyên
+    for (auto& n : files) if (endsWithI(n, ".zip") && !isDir(joinPath(d, n))) removeTree(joinPath(d, n));
+}
+
 void SkinStore::refresh(const std::string& cfg) {
+    loadCache();
     if (listing_.exchange(true)) return;
     if (lt_.joinable()) lt_.join();
     lt_ = std::thread([this, cfg] {
         std::string body, err;
         std::vector<RemoteSkin> out;
         if (httpGet(api(cfg, "action=skins"), body, err)) {
-            Json j = Json::parse(body);
-            if (j.type != Json::OBJ) err = "máy chủ chưa hỗ trợ (cần cập nhật Apps Script)";
-            else {
-                if (!j["error"].str().empty()) err = j["error"].str();
-                auto& a = j["skins"];
-                for (size_t i = 0; i < a.size(); ++i) {
-                    RemoteSkin s;
-                    s.name = safeName(a[i]["name"].str());
-                    s.zip = a[i]["zip"].str();
-                    s.preview = a[i]["preview"].str();
-                    s.t = a[i]["t"].i64();
-                    s.count = (int)a[i]["count"].i64();
-                    s.size = a[i]["zsize"].i64() > 0 ? a[i]["zsize"].i64() : a[i]["size"].i64();
-                    if (!s.name.empty() && (s.count > 0 || !s.zip.empty() || a[i]["files"].size())) out.push_back(s);
-                }
-                if (!out.empty()) err.clear();
-            }
+            out = parseList(body, err);
+            if (!out.empty() && !cache_.empty()) writeFile(joinPath(cache_, "list.json"), body);
         }
-        std::lock_guard<std::mutex> lk(mu_);
-        list_ = out; listErr_ = err;
-        listing_ = false;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!out.empty() || list_.empty()) list_ = out;
+            listErr_ = err;
+            listing_ = false;
+        }
+        fetchPreviews(out.empty() ? list() : out);
     });
 }
 
@@ -133,6 +198,7 @@ void SkinStore::download(const std::string& cfg, const std::string& dir, const R
             }
         }
         if (ok) {
+            cleanZips(tmp);   // zip lồng trong bản nén => xoá sau khi bung
             writeFile(joinPath(tmp, ".server"), std::to_string(s.t));
             std::string dst = joinPath(dir, s.name), old = joinPath(dir, "." + s.name + ".old");
             removeTree(old);

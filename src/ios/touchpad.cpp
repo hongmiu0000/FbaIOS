@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 #include "../app/game.h"
 #include "../app/util.h"
@@ -17,14 +18,24 @@ static const char* kNames[] = {
     "BUTTON_PLAYER", "BUTTON_PLAYER2", "BUTTON_PLAYER3", "BUTTON_PLAYER4", "BUTTON_TURBO", "BUTTON_TURBO_P",
     "BUTTON_OB_1", "BUTTON_OB_2", "BUTTON_OB_3", "BUTTON_OB_4",   // OpenBOR: Đánh / Nhảy / Chiêu / Đòn 2
     "BUTTON_OB_1_P", "BUTTON_OB_2_P", "BUTTON_OB_3_P", "BUTTON_OB_4_P",
+    "BUTTON_BLANK", "BUTTON_BLANK_P", "BUTTON_MACRO", "BUTTON_MACRO_P",   // phím gộp không có ảnh riêng / macro
 };
 
 void TouchPad::loadSkin(SDL_Renderer* ren, const std::vector<std::string>& dirs) {
     for (auto& kv : tex_) if (kv.second.t) SDL_DestroyTexture(kv.second.t);
     tex_.clear();
-    for (const char* n : kNames) {
+    std::vector<std::string> names(std::begin(kNames), std::end(kNames));
+    // ảnh phím gộp button_ab, button_abc… (mọi tổ hợp >= 2 nút A–F; skin đi kèm nằm trong gói dữ liệu nên không liệt kê thư mục được)
+    for (int m = 1; m < 64; ++m) {
+        std::string k;
+        for (int f = 0; f < 6; ++f) if (m & (1 << f)) k += (char)('a' + f);
+        if (k.size() < 2) continue;
+        names.push_back("button_" + k);
+        names.push_back("button_" + k + "_P");
+    }
+    for (const std::string& n : names) {
         for (auto& d : dirs) {
-            std::string b = readFile(joinPath(d, std::string(n) + ".png"));
+            std::string b = readFile(joinPath(d, n + ".png"));
             if (b.empty()) continue;
             int w = 0, h = 0;
             unsigned char* px = ui::decodeImage(b, &w, &h);
@@ -79,6 +90,28 @@ void TouchPad::layout(int w, int h, int fire, float k) {
     Ctrl p{PLAYER}; p.r = sr; p.cx = w - side - margin - sr * 1.6f; p.cy = margin + sr * 0.8f;
     Ctrl t{TURBO}; t.r = sr; t.cx = p.cx - sr * 3.2f - 12 * u; t.cy = p.cy;
     ctrls_.push_back(p); ctrls_.push_back(t);
+    // phím gộp: hàng 4 nút phía trên cụm nút bắn, ô 5 xếp hàng thứ 2 (như PadView Android)
+    {
+        float cr = 27 * u;
+        int k = 0;
+        for (int i = 0; i < COMBOS && i < (int)combos_.size(); ++i) {
+            if (!combos_[i]) continue;
+            Ctrl cb{(Id)(COMBO_0 + i)}; cb.r = cr;
+            cb.cx = right - (k % 4) * cr * 2.4f;
+            cb.cy = std::max(cr + 60 * u, (fire_ >= 5 ? bottom - gap * 2.1f : bottom - gap * 2.4f) - (k / 4) * cr * 2.4f);
+            ctrls_.push_back(cb); ++k;
+        }
+    }
+    // macro: một hàng phía trên cần gạt
+    {
+        float mr = 26 * u;
+        for (int i = 0; i < MACROS && i < (int)macros_.size(); ++i) {
+            Ctrl mc{(Id)(MACRO_0 + i)}; mc.r = mr;
+            mc.cx = st.cx - stickR + mr + i * mr * 2.3f;
+            mc.cy = std::max(m.cy + sr * 0.8f + 8 * u + mr, st.cy - stickR * 1.45f - mr);   // không đè nút MENU
+            ctrls_.push_back(mc);
+        }
+    }
     for (auto& c : ctrls_) c.baseR = c.r;
     defaults_ = ctrls_;
     applyOverrides();
@@ -120,7 +153,9 @@ void TouchPad::load(const std::string& s) {
     applyOverrides();
 }
 
-static const char* kCtrlNames[] = {"Cần gạt", "Nút A", "Nút B", "Nút C", "Nút D", "Nút E", "Nút F", "Bỏ xu", "Bắt đầu", "Menu", "Đổi PL", "Auto"};
+static const char* kCtrlNames[] = {"Cần gạt", "Nút A", "Nút B", "Nút C", "Nút D", "Nút E", "Nút F", "Bỏ xu", "Bắt đầu", "Menu", "Đổi PL", "Auto",
+                                   "Gộp 1", "Gộp 2", "Gộp 3", "Gộp 4", "Gộp 5", "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Macro 5", "Macro 6"};
+static_assert(sizeof(kCtrlNames) / sizeof(kCtrlNames[0]) == TouchPad::COUNT, "tên nút");
 
 std::string TouchPad::selectedName() const { return sel_ >= 0 && sel_ < COUNT ? kCtrlNames[sel_] : ""; }
 
@@ -166,7 +201,7 @@ bool TouchPad::editHandle(const SDL_Event& e) {
         // nút trên cùng trúng ngón tay (duyệt ngược: nút vẽ sau nằm trên)
         for (int i = (int)ctrls_.size() - 1; i >= 0; --i) {
             const Ctrl& c = ctrls_[i];
-            bool pill = c.id >= COIN;
+            bool pill = isPill(c.id);
             bool in = pill ? (std::fabs(x - c.cx) <= c.r * 1.8f && std::fabs(y - c.cy) <= c.r * 1.0f) : std::hypot(x - c.cx, y - c.cy) <= c.r * 1.15f;
             if (!in) continue;
             pushUndo();
@@ -191,7 +226,7 @@ bool TouchPad::editHandle(const SDL_Event& e) {
 
 bool TouchPad::inside(const Ctrl& c, float x, float y, float slack) const {
     if (c.id == STICK) return std::hypot(x - c.cx, y - c.cy) <= c.r * 1.5f * slack;
-    if (c.id >= FIRE_A && c.id <= FIRE_F) {
+    if ((c.id >= FIRE_A && c.id <= FIRE_F) || c.id >= COMBO_0) {
         if (!showFire_) return false;
         return std::hypot(x - c.cx, y - c.cy) <= c.r * 1.12f * slack;
     }
@@ -204,7 +239,7 @@ bool TouchPad::inside(const Ctrl& c, float x, float y, float slack) const {
 bool TouchPad::hit(float x, float y) const {
     if (editing_) {
         for (auto& c : ctrls_) {
-            bool pill = c.id >= COIN;
+            bool pill = isPill(c.id);
             if (pill ? (std::fabs(x - c.cx) <= c.r * 1.8f && std::fabs(y - c.cy) <= c.r * 1.0f) : std::hypot(x - c.cx, y - c.cy) <= c.r * 1.15f) return true;
         }
         return false;
@@ -261,7 +296,7 @@ bool TouchPad::handle(const SDL_Event& e) {
     std::vector<Id> on;
     for (auto& c : ctrls_) {
         if (c.id == STICK) continue;
-        bool once = c.id == MENU || c.id == PLAYER || c.id == TURBO;
+        bool once = c.id == MENU || c.id == PLAYER || c.id == TURBO || c.id >= MACRO_0;
         if (once && e.type != SDL_FINGERDOWN) continue;
         if (!inside(c, x, y, 1.f)) continue;
         if (once) taps_[c.id] = true;
@@ -272,7 +307,7 @@ bool TouchPad::handle(const SDL_Event& e) {
     if (e.type == SDL_FINGERMOTION && !known) return false;
     // giữ nút một lần như đang bấm cho tới khi nhấc tay (để vẽ ảnh _P)
     if (e.type == SDL_FINGERMOTION) {
-        for (Id id : fingers_[f]) if ((id == MENU || id == PLAYER || id == TURBO) && std::find(on.begin(), on.end(), id) == on.end()) on.push_back(id);
+        for (Id id : fingers_[f]) if ((id == MENU || id == PLAYER || id == TURBO || id >= MACRO_0) && std::find(on.begin(), on.end(), id) == on.end()) on.push_back(id);
     }
     fingers_[f] = on;
     recalcDown();
@@ -286,6 +321,7 @@ uint32_t TouchPad::mask() const {
         if (c.id >= FIRE_A && c.id <= FIRE_F) m |= 1u << (B_A + (c.id - FIRE_A));
         else if (c.id == COIN) m |= 1u << B_COIN;
         else if (c.id == START) m |= 1u << B_START;
+        else if (c.id >= COMBO_0 && c.id < COMBO_0 + COMBOS && c.id - COMBO_0 < (int)combos_.size()) m |= combos_[c.id - COMBO_0];
     }
     return m;
 }
@@ -301,6 +337,40 @@ void TouchPad::releaseAll() {
     stickHeld_ = false; stickFinger_ = -1; stickBits_ = 0;
     for (auto& c : ctrls_) c.down = false;
     for (bool& t : taps_) t = false;
+}
+
+/** Ảnh skin cho phím gộp chỉ gồm nút A–F (>= 2 nút): button_ab, button_abc… */
+std::string TouchPad::comboImage(uint32_t m) const {
+    std::string k;
+    for (int f = 0; f < 6; ++f) if (m & (1u << (B_A + f))) k += (char)('a' + f);
+    if (k.size() < 2 || (m & ~(0x3Fu << B_A))) return "";
+    return "button_" + k;
+}
+
+std::string TouchPad::comboText(uint32_t m) const {
+    std::string t;
+    for (int f = 0; f < 6; ++f) if (m & (1u << (B_A + f))) t += (char)('A' + f);
+    if (m & (1u << B_COIN)) t += t.empty() ? "Xu" : "+Xu";
+    if (m & (1u << B_START)) t += t.empty() ? "St" : "+St";
+    return t;
+}
+
+std::vector<TouchPad::Label> TouchPad::labels() const {
+    std::vector<Label> out;
+    if (!showFire_ && !editing_) return out;
+    for (auto& c : ctrls_) {
+        if (c.id >= COMBO_0 && c.id < COMBO_0 + COMBOS) {
+            int i = c.id - COMBO_0;
+            if (i >= (int)combos_.size()) continue;
+            std::string n = comboImage(combos_[i]);
+            if (!n.empty() && img(n)) continue;   // skin có ảnh riêng, không ghi chữ
+            out.push_back({c.cx, c.cy, c.r, comboText(combos_[i]), c.down});
+        } else if (c.id >= MACRO_0 && c.id < MACRO_0 + MACROS) {
+            int i = c.id - MACRO_0;
+            if (i < (int)macros_.size()) out.push_back({c.cx, c.cy, c.r, macros_[i], c.down});
+        }
+    }
+    return out;
 }
 
 static void drawFit(SDL_Renderer* ren, SDL_Texture* t, int tw, int th, float x0, float y0, float x1, float y1) {
@@ -346,10 +416,20 @@ void TouchPad::draw(SDL_Renderer* ren, float alpha, bool online, bool turboOn, i
                 put(img(n), img(n + "_P"), c.down, c.cx - c.r * 1.6f, c.cy - c.r * 0.8f, c.cx + c.r * 1.6f, c.cy + c.r * 0.8f);
                 break;
             }
-            default: break;
+            default: {
+                if (!showFire) break;
+                std::string n;
+                if (c.id >= COMBO_0 && c.id < COMBO_0 + COMBOS) {
+                    int i = c.id - COMBO_0;
+                    n = i < (int)combos_.size() ? comboImage(combos_[i]) : "";
+                    if (n.empty() || !img(n)) n = "BUTTON_BLANK";
+                } else n = img("BUTTON_MACRO") ? "BUTTON_MACRO" : "BUTTON_BLANK";
+                put(img(n), img(n + "_P"), c.down, c.cx - c.r, c.cy - c.r, c.cx + c.r, c.cy + c.r);
+                break;
+            }
         }
         if (editing_) {   // khung quanh từng nút; nút đang chọn màu cam đậm
-            bool pill = c.id >= COIN;
+            bool pill = isPill(c.id);
             float hw = pill ? c.r * 1.75f : c.r * 1.08f, hh = pill ? c.r * 0.95f : c.r * 1.08f;
             bool selc = c.id == sel_;
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);

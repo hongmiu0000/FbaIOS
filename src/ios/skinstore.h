@@ -14,7 +14,15 @@ struct RemoteSkin { std::string name, zip, preview; long long size = 0, t = 0; i
 class SkinStore {
 public:
     ~SkinStore();
-    void refresh(const std::string& configUrl);              // tải danh sách (nền)
+    /** Thư mục đệm (danh sách + ảnh xem trước tải sẵn, giống Android files/skinstore). Gọi 1 lần lúc mở app. */
+    void setCacheDir(const std::string& d);
+    void refresh(const std::string& configUrl);              // tải danh sách (nền) rồi tải sẵn ảnh xem trước
+    /** Ảnh xem trước đã tải về máy ("" = chưa có). */
+    std::string previewPath(const std::string& name);
+    /** Có ảnh xem trước mới tải về (để giao diện nạp lại ảnh). */
+    int previewSerial() const { return prevSerial_.load(); }
+    /** Skin đã bung mà trong thư mục vẫn còn file .zip => xoá zip (thừa, tốn chỗ). */
+    static void cleanZips(const std::string& skinDir);
     bool loading() const { return listing_.load(); }
     std::vector<RemoteSkin> list();
     std::string listError();
@@ -31,7 +39,11 @@ public:
 private:
     std::thread lt_, dt_;
     std::atomic<bool> listing_{false}, dl_{false}, done_{false};
-    std::atomic<int> pct_{0};
+    std::atomic<int> pct_{0}, prevSerial_{0};
+    std::string cache_;
+    bool cacheLoaded_ = false;
+    void loadCache();
+    void fetchPreviews(const std::vector<RemoteSkin>& list);
     std::mutex mu_;
     std::vector<RemoteSkin> list_;
     std::string listErr_, curName_, doneName_, doneErr_;

@@ -171,9 +171,51 @@ static std::vector<std::string> padSkinDirs() {
 }
 static std::vector<std::string> padSkinList() {
     std::vector<std::string> out{"default", "skin_fbaonline"};
-    for (auto& n : listDir(joinPath(A.base, "skins")))
-        if (!n.empty() && n[0] != '.' && isDir(joinPath(joinPath(A.base, "skins"), n)) && std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
+    static std::set<std::string> cleaned;   // skin đã bung mà còn file .zip trong thư mục => xoá (mỗi thư mục 1 lần / lần mở app)
+    for (auto& n : listDir(joinPath(A.base, "skins"))) {
+        std::string d = joinPath(joinPath(A.base, "skins"), n);
+        if (n.empty() || n[0] == '.' || !isDir(d)) continue;
+        if (cleaned.insert(n).second) SkinStore::cleanZips(d);
+        if (std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
+    }
     return out;
+}
+/** Ảnh xem trước của skin trên máy: preview.png trong thư mục skin (tải về hoặc đi kèm app). */
+static std::string localSkinPreview(const std::string& name) {
+    std::string a = joinPath(joinPath(joinPath(A.base, "skins"), name), "preview.png");
+    if (fileSize(a) > 0) return a;
+    return joinPath(joinPath(joinPath(joinPath(A.base, "data"), "skins"), name), "preview.png");
+}
+/** Texture ảnh xem trước (nhớ theo đường dẫn + giờ sửa / số lần tải ảnh mới). */
+static ImTextureID skinPreviewTex(const std::string& path, int* w = nullptr, int* h = nullptr) {
+    struct T { long long key = -2; ImTextureID id = 0; int w = 0, h = 0; };
+    static std::map<std::string, T> cache;
+    long long key = fileMtime(path) * 1000 + g_skins.previewSerial();
+    T& t = cache[path];
+    if (t.key != key) {
+        if (t.id) SDL_DestroyTexture((SDL_Texture*)(intptr_t)t.id);
+        t = T();
+        t.key = key;
+        std::string b = path.empty() ? std::string() : readFile(path);
+        if (!b.empty()) t.id = ui::textureFromImage(b, &t.w, &t.h);
+    }
+    if (w) *w = t.w;
+    if (h) *h = t.h;
+    return t.id;
+}
+/** Vẽ ảnh vừa khung (giữ tỉ lệ), không có ảnh => chữ "Chưa có ảnh". */
+static void drawPreview(ImDrawList* dl, ImTextureID tex, int tw, int th, ImVec2 a, ImVec2 b, bool bg = true) {
+    if (bg) dl->AddRectFilled(a, b, ui::col(ui::SURFACE2), 8);
+    if (!tex || tw <= 0 || th <= 0) {
+        if (!bg) return;
+        const char* t = "Chưa có ảnh";
+        ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2((a.x + b.x - ts.x) * .5f, (a.y + b.y - ts.y) * .5f), ui::col(ui::SUB), t);
+        return;
+    }
+    float bw = b.x - a.x, bh = b.y - a.y, s = std::min(bw / tw, bh / th);
+    ImVec2 o(a.x + (bw - tw * s) * .5f, a.y + (bh - th * s) * .5f);
+    dl->AddImage(tex, o, ImVec2(o.x + tw * s, o.y + th * s));
 }
 /** Vuốt để cuộn (ImGui chỉ cuộn bằng con lăn chuột): kéo dọc quá 10 điểm => cuộn cửa sổ dưới ngón tay, huỷ nút đang bấm. */
 static void touchScroll() {
@@ -1313,13 +1355,47 @@ static void uiSettings() {
 #ifdef FBA_IOS
     ui::beginCard("pad", ImVec2(colW, 0));
     ui::cardTitle(ui::icon("ui/s_display.png"), "Phím ảo cảm ứng");
-    ui::textCol(ui::SUB, "Skin phím");
-    {
+    ui::textCol(ui::SUB, "Skin phím (chạm để dùng)");
+    {   // ô skin trên máy có ảnh xem trước (giống bảng chọn skin Android)
         auto list = padSkinList();
+        const int cols = 3;
+        const float gap = 8;
+        float cw = (ImGui::GetContentRegionAvail().x - gap * (cols - 1)) / cols, ph = cw * 0.5f;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
         for (size_t i = 0; i < list.size(); ++i) {
             std::string label = list[i] == "default" ? "Mặc định" : list[i] == "skin_fbaonline" ? "FBA Online" : list[i];
             ImGui::PushID((int)i);
-            if (ui::chip(label.c_str(), g_padSkin == list[i])) { g_padSkin = list[i]; padSaveCfg(); padReloadSkin(); }
+            if (i % cols) ImGui::SameLine(0, gap);
+            ImVec2 p = ImGui::GetCursorScreenPos(), e(p.x + cw, p.y + ph + 30);
+            bool click = ImGui::InvisibleButton("##sk", ImVec2(cw, ph + 30));
+            bool on = g_padSkin == list[i];
+            dl->AddRectFilled(p, e, ui::col(on ? 0xFFF4EA : ui::BG), 10);
+            dl->AddRect(p, e, ui::col(on ? ui::ORANGE1 : ui::LINE), 10, 0, on ? 2.f : 1.f);
+            int tw = 0, th = 0;
+            ImTextureID tex = skinPreviewTex(localSkinPreview(list[i]), &tw, &th);
+            ImVec2 pa(p.x + 5, p.y + 5), pb(e.x - 5, p.y + 5 + ph - 4);
+            if (tex) drawPreview(dl, tex, tw, th, pa, pb);
+            else {   // thiếu preview.png: tự ghép từ ảnh của skin (cần gạt trái, A B C D phải — như SkinStore.makePreview Android)
+                dl->AddRectFilled(pa, pb, IM_COL32(30, 38, 52, 255), 8);
+                std::string d = joinPath(joinPath(A.base, "skins"), list[i]);
+                auto put = [&](const char* n, float cx, float cy, float r) {
+                    int w2 = 0, h2 = 0;
+                    if (ImTextureID t2 = skinPreviewTex(joinPath(d, std::string(n) + ".png"), &w2, &h2))
+                        drawPreview(dl, t2, w2, h2, ImVec2(cx - r, cy - r), ImVec2(cx + r, cy + r), false);
+                };
+                float H2 = pb.y - pa.y, W2 = pb.x - pa.x, r = H2 * 0.16f;
+                put("ANALOG", pa.x + W2 * 0.24f, pa.y + H2 * 0.5f, H2 * 0.36f);
+                put("BUTTON_A", pa.x + W2 * 0.68f, pa.y + H2 * 0.7f, r);
+                put("BUTTON_B", pa.x + W2 * 0.86f, pa.y + H2 * 0.7f, r);
+                put("BUTTON_C", pa.x + W2 * 0.68f, pa.y + H2 * 0.3f, r);
+                put("BUTTON_D", pa.x + W2 * 0.86f, pa.y + H2 * 0.3f, r);
+            }
+            ImGui::PushFont(ui::fontSmall());
+            std::string lb = label.size() > 22 ? label.substr(0, 21) + "…" : label;
+            ImVec2 ts = ImGui::CalcTextSize(lb.c_str());
+            dl->AddText(ImVec2(p.x + (cw - ts.x) * .5f, p.y + ph + 6), ui::col(on ? ui::TEXT : ui::SUB), lb.c_str());
+            ImGui::PopFont();
+            if (click && !on) { g_padSkin = list[i]; padSaveCfg(); padReloadSkin(); }
             ImGui::PopID();
         }
     }
@@ -1341,26 +1417,43 @@ static void uiSettings() {
             else A.modalMsg = "Không tải được skin " + nm + ".\n" + er;
         }
     }
-    ImGui::SetNextWindowSize(ImVec2(520, 440));
+    ImGui::SetNextWindowSize(ImVec2(640, 470));
     if (ImGui::BeginPopupModal("Skin máy chủ", nullptr, ImGuiWindowFlags_NoResize)) {
         std::string skinsDir = joinPath(A.base, "skins");
-        if (g_skins.loading()) ui::subText("Đang tải danh sách…");
-        else if (!g_skins.listError().empty() && g_skins.list().empty()) { ImGui::PushTextWrapPos(); ui::textCol(ui::WARN, "Lỗi: %s", g_skins.listError().c_str()); ImGui::PopTextWrapPos(); }
-        ImGui::BeginChild("sk", ImVec2(0, 330));
         auto list = g_skins.list();
+        if (g_skins.loading()) ui::subText(list.empty() ? "Đang tải danh sách…" : "Đang làm mới danh sách… (đang hiện danh sách đã lưu)");
+        else if (!g_skins.listError().empty()) {
+            ImGui::PushTextWrapPos();
+            ui::textCol(ui::WARN, list.empty() ? "Lỗi: %s" : "Không làm mới được (%s) — đang hiện danh sách đã lưu", g_skins.listError().c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::BeginChild("sk", ImVec2(0, 340));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float pw = 150, ph = 75;
         for (size_t i = 0; i < list.size(); ++i) {
             auto& s = list[i];
             ImGui::PushID((int)i);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            int tw = 0, th = 0;
+            ImTextureID tex = skinPreviewTex(g_skins.previewPath(s.name), &tw, &th);
+            drawPreview(dl, tex, tw, th, p, ImVec2(p.x + pw, p.y + ph));
+            ImGui::Dummy(ImVec2(pw, ph));
+            ImGui::SameLine(0, 12);
+            ImGui::BeginGroup();
+            ImGui::Dummy(ImVec2(0, 6));
             ui::textCol(ui::HEAD, "%s", s.name.c_str());
             ui::subText("%.1f MB%s", s.size / 1048576.0, s.zip.empty() ? "" : " · bản nén");
+            ImGui::EndGroup();
             ImGui::SameLine(ImGui::GetContentRegionAvail().x - 120);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (ph - 34) * .5f);
             long long have = SkinStore::localStamp(skinsDir, s.name);
             bool exists = isDir(joinPath(skinsDir, s.name));
-            const char* lbl = g_skins.busy() && g_skins.busyName() == s.name ? "Đang tải…" : !exists ? "Tải xuống" : have < s.t ? "Cập nhật" : "Đã có";
+            std::string lbl = g_skins.busy() && g_skins.busyName() == s.name ? std::to_string(g_skins.percent()) + "%" : !exists ? "Tải xuống" : have < s.t ? "Cập nhật" : "Đã có";
             bool dis = g_skins.busy() || (exists && have >= s.t);
             if (dis) ImGui::BeginDisabled();
-            if (ui::orange(lbl, ImVec2(120, 34))) g_skins.download(CONFIG_URL, skinsDir, s);
+            if (ui::orange(lbl.c_str(), ImVec2(120, 34))) g_skins.download(CONFIG_URL, skinsDir, s);
             if (dis) ImGui::EndDisabled();
+            ImGui::Dummy(ImVec2(0, 2));
             ImGui::Separator();
             ImGui::PopID();
         }
@@ -1523,8 +1616,9 @@ static void doReset() {
     A.menuOpen = false;
 }
 
-static void doSave() { Engine::get().saveState(joinPath(A.paths.saves, A.game.set() + ".state")) ? toast("Đã lưu trạng thái") : toast("Không lưu được"); }
-static void doLoad() { Engine::get().loadState(joinPath(A.paths.saves, A.game.set() + ".state")) ? toast("Đã nạp trạng thái") : toast("Chưa có bản lưu"); A.menuOpen = false; }
+#include "ui_slots.inc"
+static void doSave() { openSlots(true); }    // bảng 8 ô lưu (giống Android)
+static void doLoad() { openSlots(false); }
 
 enum Panel { P_NONE, P_DIP, P_CHEAT, P_COMBO, P_MACRO, P_KEYS, P_TURBO };
 static void openPanel(Panel p) {
@@ -1569,7 +1663,11 @@ static void uiCombo() {
         ImGui::SetCursorPos(ImVec2(c0.x, c0.y + 6));
         ui::textCol(ui::HEAD, "Gộp %d", i + 1);
         ImGui::SetCursorPos(ImVec2(c0.x + 72, c0.y + 8));
+#ifdef FBA_IOS
+        ImGui::PushFont(ui::fontSmall()); ui::textCol(ui::SUB, A.comboEdit[i] ? "nút trên màn hình" : "trống"); ImGui::PopFont();
+#else
         ImGui::PushFont(ui::fontSmall()); ui::textCol(ui::SUB, "phím %s", A.comboKeys[i] > 0 ? SDL_GetScancodeName((SDL_Scancode)A.comboKeys[i]) : "chưa gán"); ImGui::PopFont();
+#endif
         float x = c0.x + 190;
         for (int f = 0; f <= 6; ++f) {
             uint32_t bit = f < 6 ? 1u << (B_A + f) : 1u << B_START;
@@ -1590,8 +1688,12 @@ static void uiCombo() {
         reloadGameKeys();
         toast(A.comboScopeGame ? "Đã lưu phím gộp cho riêng game này" : "Đã lưu phím gộp cho tất cả game");
     }
+#ifndef FBA_IOS
     ImGui::SameLine(0, 12);
     if (ui::soft("Đổi phím bấm", ImVec2(150, 40))) openPanel(P_KEYS);
+#else
+    ui::subText("Mỗi ô có nút được chọn => thêm 1 nút gộp trên phím ảo (dời / đổi cỡ trong \"Chỉnh phím ảo\").");
+#endif
 }
 
 // ---------------------------------------------------------------- macro
@@ -1758,7 +1860,11 @@ static void uiMacro() {
         ImGui::BeginGroup();
         ui::textCol(ui::TEXT, "%d. %s", (int)i + 1, list[i].name.c_str());
         ImGui::SameLine(0, 10);
+#ifdef FBA_IOS
+        ui::badge("nút trên màn hình", ui::BLUE_BG, ui::BLUE_FG);
+#else
         ui::badge(("phím " + std::string(A.macroKeys[i] > 0 ? SDL_GetScancodeName((SDL_Scancode)A.macroKeys[i]) : "chưa gán")).c_str(), ui::BLUE_BG, ui::BLUE_FG);
+#endif
         ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x - 170);
         ImGui::PushFont(ui::fontSmall()); ui::textCol(ui::SUB, "%s", st.c_str()); ImGui::PopFont();
         ImGui::PopTextWrapPos();
@@ -1854,8 +1960,8 @@ static void uiGameOverlay(int W, int H, float top) {
         {"menu_icons/exit.png", "Thoát game", 11, false, false},
     };
 #ifdef FBA_IOS
-    // phím gộp / macro / gán phím của bản PC gắn với bàn phím: chưa có trên iPhone
-    items.erase(std::remove_if(items.begin(), items.end(), [](const It& it) { return it.act == 7 || it.act == 8 || it.act == 9; }), items.end());
+    // gán phím bàn phím: không có trên iPhone; phím gộp / macro thành nút trên phím ảo (như Android)
+    items.erase(std::remove_if(items.begin(), items.end(), [](const It& it) { return it.act == 9; }), items.end());
     items.insert(items.end() - 1, It{"menu_icons/keymap.png", "Chỉnh phím ảo", 12, false, false});
 #endif
     const int cols = 6;
@@ -1939,8 +2045,8 @@ static void uiMenuBar() {
             if (!playing) ImGui::MenuItem("(chưa vào game — chọn game ở Thư viện)", nullptr, false, false);
             if (ImGui::MenuItem("Menu trong game", "Esc", A.menuOpen, playing)) A.menuOpen = !A.menuOpen;
             ImGui::Separator();
-            if (ImGui::MenuItem("Lưu trạng thái", nullptr, false, playing && !online)) doSave();
-            if (ImGui::MenuItem("Nạp trạng thái", nullptr, false, playing && !online)) doLoad();
+            if (ImGui::MenuItem("Lưu trạng thái…", nullptr, false, playing && !online)) doSave();
+            if (ImGui::MenuItem("Nạp trạng thái…", nullptr, false, playing && !online)) doLoad();
             if (ImGui::MenuItem("Chơi lại", nullptr, false, playing && host)) doReset();
             if (ImGui::MenuItem("Cài đặt máy (Service)", "F2", false, playing && host)) doService();
             ImGui::Separator();
@@ -2124,6 +2230,10 @@ int main(int, char**) {
 #endif
     A.paths.system = joinPath(A.base, "system");
     A.paths.saves = joinPath(A.base, "saves");
+#ifdef FBA_IOS
+    g_skins.setCacheDir(joinPath(joinPath(A.base, "cache"), "skinstore"));
+    g_skins.refresh(CONFIG_URL);   // tải sẵn danh sách + ảnh xem trước skin máy chủ (như Android prefetch)
+#endif
     A.paths.romDir = A.cfg.get("rom_dir", joinPath(A.base, "roms"));
     makeDirs(A.paths.system); makeDirs(A.paths.saves); makeDirs(A.paths.romDir);
     makeDirs(joinPath(A.paths.romDir, "romdata"));   // RomData người dùng chép vào / tải kèm ROM (giải nén lần đầu cũng có sẵn)
@@ -2345,10 +2455,24 @@ int main(int, char**) {
             // bàn phím ảo của iOS theo ô nhập chữ
             static bool kb = false;
             if (io.WantTextInput != kb) { kb = io.WantTextInput; if (kb) SDL_StartTextInput(); else SDL_StopTextInput(); }
+            if (A.screen == App::PLAYING && !A.menuOpen) {   // chữ trên nút gộp (skin không có ảnh riêng) + nút macro: vẽ bằng ImGui (toạ độ giao diện = điểm ảnh / sc)
+                ImDrawList* fg = ImGui::GetBackgroundDrawList();   // dưới mọi cửa sổ ImGui (bảng, hộp thoại)
+                ImFont* font = ui::fontSmall();   // không PushFont: chưa có cửa sổ ImGui nào đang mở ở đây
+                for (auto& l : g_pad.labels()) {
+                    std::string t = l.text.size() > 12 ? l.text.substr(0, 12) : l.text;
+                    ImVec2 ts = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, t.c_str());
+                    float fs = std::min(1.f, (l.r * 1.6f / sc) / std::max(1.f, ts.x));
+                    float size = font->FontSize * fs;
+                    ImVec2 p(l.x / sc - ts.x * fs * .5f, l.y / sc - ts.y * fs * .5f);
+                    fg->AddText(font, size, ImVec2(p.x + 1, p.y + 1), IM_COL32(0, 0, 0, (int)(160 * g_padAlpha)), t.c_str());
+                    fg->AddText(font, size, p, IM_COL32(255, 255, 255, (int)(255 * std::min(1.f, g_padAlpha + (l.down ? .3f : .1f)))), t.c_str());
+                }
+            }
             // nút một lần trên phím ảo
             if (A.screen == App::PLAYING) {
                 if (g_pad.takeTap(TouchPad::MENU)) A.menuOpen = !A.menuOpen;
                 if (g_pad.takeTap(TouchPad::PLAYER) && A.game.netActive()) { std::string e = A.game.requestSlotSwitch(); if (!e.empty()) toast(e); }
+                for (int i = 0; i < TouchPad::MACROS; ++i) if (g_pad.takeTap((TouchPad::Id)(TouchPad::MACRO_0 + i))) runMacro(i);
                 if (g_pad.takeTap(TouchPad::TURBO)) {
                     if (A.turboMode != 1) toast("Auto click: chọn kiểu \"Công tắc\" trong Menu → Auto click");
                     else { A.turboOn = !A.turboOn; saveTurbo(); toast(A.turboOn ? "Auto click: BẬT" : "Auto click: tắt"); }
@@ -2450,6 +2574,7 @@ int main(int, char**) {
             uiDriverPicker();
         } else uiGameOverlay(W, H, g_menuH);
         uiDialogs();
+        uiSlots();
         uiPmWindow();
         uiProfile();
         uiAdmin();
@@ -2505,6 +2630,17 @@ int main(int, char**) {
             SDL_RenderSetScale(ren, 1, 1);
             int pw = (int)std::lround(W * sc), ph = (int)std::lround(H * sc);
             static int lastW = 0, lastH = 0, lastFire = -1;
+            {   // phím gộp + macro => nút trên phím ảo
+                static std::string lastExtra = "-";
+                std::vector<uint32_t> cmb(A.combos.begin(), A.combos.end());
+                std::vector<std::string> mac;
+                std::string sig;
+                if (!A.replayOn) {
+                    for (auto v : cmb) sig += std::to_string(v) + ",";
+                    for (auto& m : A.macros) { mac.push_back(m.name.empty() ? "M" + std::to_string(mac.size() + 1) : m.name); sig += "|" + mac.back(); }
+                } else cmb.clear();
+                if (sig != lastExtra) { lastExtra = sig; g_pad.setExtras(cmb, mac); g_padDirty = true; }
+            }
             if (g_padDirty || pw != lastW || ph != lastH || A.game.fireCount() != lastFire) {
                 int fire = A.game.fireCount() > 0 ? A.game.fireCount() : 4;
                 if (!g_pad.editing()) g_pad.load(A.cfg.get(padLayoutKey()));   // vị trí đã chỉnh (theo số nút bắn / OpenBOR)
@@ -2525,6 +2661,8 @@ int main(int, char**) {
             static int fr = 0;
             const char* shot = getenv("FBA_SHOT");
             if (getenv("FBA_SIM_MENU") && fr == 300) A.menuOpen = true;
+            if (getenv("FBA_SIM_SLOTS") && fr == 280) { makeDirs(stateDir()); if (Engine::get().saveState(slotFile(3))) slotSaveThumb(3); }
+            if (getenv("FBA_SIM_SLOTS") && fr == 300) openSlots(false);
             if (getenv("FBA_SIM_EDIT")) {   // thử chỉnh phím: bật chế độ chỉnh, kéo nút A sang trái
                 auto fe = [](Uint32 t, float x, float y) { SDL_Event e{}; e.type = t; e.tfinger.fingerId = 7; e.tfinger.x = x; e.tfinger.y = y; SDL_PushEvent(&e); };
                 if (fr == 300) g_pad.setEditing(true);

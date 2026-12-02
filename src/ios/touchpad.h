@@ -12,7 +12,12 @@ namespace fba {
 
 class TouchPad {
 public:
-    enum Id { STICK, FIRE_A, FIRE_B, FIRE_C, FIRE_D, FIRE_E, FIRE_F, COIN, START, MENU, PLAYER, TURBO, COUNT };
+    enum Id { STICK, FIRE_A, FIRE_B, FIRE_C, FIRE_D, FIRE_E, FIRE_F, COIN, START, MENU, PLAYER, TURBO,
+              COMBO_0, COMBO_1, COMBO_2, COMBO_3, COMBO_4,                  // phím gộp (giống Android: ô trống thì không có nút)
+              MACRO_0, MACRO_1, MACRO_2, MACRO_3, MACRO_4, MACRO_5,         // nút chạy macro
+              COUNT };
+    static bool isPill(int id) { return id >= COIN && id <= TURBO; }
+    static constexpr int COMBOS = 5, MACROS = 6;
 
     /** Nạp skin: thư mục skin chọn (Documents/skins/<tên>) rồi skin đi kèm (data/skins/<tên>), thiếu ảnh lấy data/skins/default. */
     void loadSkin(SDL_Renderer* ren, const std::vector<std::string>& dirs);
@@ -33,6 +38,11 @@ public:
     void setOnline(bool on) { online_ = on; }
     /** Ảnh riêng cho nút bắn (OpenBOR: BUTTON_OB_1..4); rỗng = BUTTON_A..F. */
     void setFireImages(const std::vector<std::string>& names) { fireImg_ = names; }
+    /** Phím gộp (bit nút logic, 0 = ô trống) + tên macro. Đổi thì gọi layout lại. */
+    void setExtras(const std::vector<uint32_t>& combos, const std::vector<std::string>& macros) { combos_ = combos; macros_ = macros; }
+    /** Chữ cần ghi lên nút (phím gộp không có ảnh riêng, macro) — toạ độ điểm ảnh thật. */
+    struct Label { float x, y, r; std::string text; bool down; };
+    std::vector<Label> labels() const;
 
     // ---- chỉnh phím ảo (giống Android): kéo để dời, chọn nút rồi đổi cỡ, hoàn tác, mặc định ----
     void setEditing(bool on) { editing_ = on; sel_ = -1; dragF_ = -1; releaseAll(); }
@@ -66,6 +76,10 @@ private:
     int w_ = 0, h_ = 0, fire_ = 4;
     bool showFire_ = true, online_ = false;
     std::vector<std::string> fireImg_;
+    std::vector<uint32_t> combos_;
+    std::vector<std::string> macros_;
+    std::string comboImage(uint32_t m) const;
+    std::string comboText(uint32_t m) const;
     // ngón tay -> phím đang giữ (STICK theo dõi riêng để kéo được)
     std::map<SDL_FingerID, std::vector<Id>> fingers_;
     SDL_FingerID stickFinger_ = -1;
