@@ -49,7 +49,10 @@ patch(B, '''    "macos-arm64": {
         "ext": ".dylib",
         "arch": "arm64",
         "min_version": "14.0",
-        "glue_link": ["-dynamiclib"],
+        # iOS 13.4+ mặc định dùng "chained fixups": con trỏ trong dữ liệu phải thẳng hàng 8 byte, mà struct
+        # đóng gói (pragma pack) của OpenBOR cũ có con trỏ lệch (ld: pointer not aligned in '_loadingbarstatus')
+        # => dùng kiểu bảng sửa địa chỉ cũ (dyld vẫn hỗ trợ).
+        "glue_link": ["-dynamiclib", "-Wl,-no_fixup_chains"],
         "static_pngz": True,
         "dep_builds": ["zlib", "libpng", "libogg", "libvorbis", "libvpx"],
         "configure_host": None,
