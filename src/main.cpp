@@ -2199,7 +2199,24 @@ static void uiDialogs() {
 }
 
 // ---------------------------------------------------------------- main
+#ifdef FBA_IOS
+#include <sys/mman.h>
+/** Giữ chỗ 1,5 GB địa chỉ cho lõi OpenBOR NGAY KHI MỞ APP (lúc mở game .pak thì iPhone không còn khoảng trống liền
+ *  nhau đủ lớn => errno 12). Chỉ giữ chỗ, chưa tốn RAM. Lõi AnyBOR (bản vá iOS) đọc ANYBOR_IOS_ARENA rồi dùng đúng vùng này. */
+static void reserveOpenborArena() {
+    const unsigned long long sz = 1536ull << 20;   // = OBOR_ARENA_MAX_SZ của AnyBOR
+    void* p = mmap(nullptr, (size_t)sz, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) return;
+    char b[64];
+    snprintf(b, sizeof b, "%llx:%llu", (unsigned long long)(uintptr_t)p, sz);
+    setenv("ANYBOR_IOS_ARENA", b, 1);
+}
+#endif
+
 int main(int, char**) {
+#ifdef FBA_IOS
+    reserveOpenborArena();   // việc đầu tiên, trước khi SDL / lõi FBNeo chiếm bộ nhớ
+#endif
 #ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);   // hộp thoại chọn thư mục cần COM
     SetProcessDPIAware();

@@ -175,9 +175,26 @@ patch(G, '''#elif defined(__APPLE__)
          * rồi xin dư 5,5 GB) => trên máy thật hỏng hết ("snapshot address is unavailable"). Căn 4 GiB chỉ để
          * engine 3741 lấy 32 bit thấp của địa chỉ animation làm mã số — vùng < 4 GiB nên 32 bit thấp vẫn
          * không trùng nhau trong một lần chạy. */
-        void *p = mmap(NULL, OBOR_ARENA_MAX_SZ, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-        anybor_ios_arena_err = p == MAP_FAILED ? errno : 0;
-        if (p == MAP_FAILED) p = NULL;
+        /* Máy thật: tới lúc mở lõi thì không còn khoảng trống 1,5 GB liền nhau (errno 12) => app FBA Online giữ chỗ
+         * NGAY KHI MỞ APP rồi báo địa chỉ qua biến môi trường ANYBOR_IOS_ARENA="<địa chỉ hex>:<số byte>".
+         * Vùng đó của app => đè (MAP_FIXED) an toàn; dùng 1 lần rồi xoá biến (lỡ nạp lại lõi thì không đè nhầm). */
+        void *p = NULL;
+        const char *env = getenv("ANYBOR_IOS_ARENA");
+        if (env && *env) {
+            char *end = NULL;
+            unsigned long long a = strtoull(env, &end, 16), n = (end && *end == ':') ? strtoull(end + 1, NULL, 10) : 0;
+            unsetenv("ANYBOR_IOS_ARENA");
+            if (a && n >= OBOR_ARENA_MAX_SZ) {
+                void *q = mmap((void *)(uintptr_t)a, OBOR_ARENA_MAX_SZ, PROT_NONE,
+                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+                if (q == (void *)(uintptr_t)a) p = q;
+            }
+        }
+        if (!p) {
+            p = mmap(NULL, OBOR_ARENA_MAX_SZ, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+            anybor_ios_arena_err = p == MAP_FAILED ? errno : 0;
+            if (p == MAP_FAILED) p = NULL;
+        }
         anybor_ios_arena_va = (unsigned long long)(uintptr_t)p;
         g_arena_owned = p != NULL;
         fprintf(stderr, "[OpenBOR] iOS arena %p errno %d\\n", p, anybor_ios_arena_err);
