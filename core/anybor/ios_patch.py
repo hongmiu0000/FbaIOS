@@ -8,7 +8,7 @@ Mỗi chỗ vá là thay chuỗi CHÍNH XÁC; không khớp => dừng ngay (AnyB
   1. Dựng: thêm đích "ios-arm64" (-target arm64-apple-ios14.0 + SDK iPhoneOS, -DOBOR_IOS=1,
      thư viện phụ dựng kiểu cross, libvpx generic, bỏ cờ -mmacosx-version-min trong Makefile engine).
   2. Vùng nhớ arena: macOS đặt cố định ở 16 TiB; iPhone mỗi app chỉ có ~9–13 GB địa chỉ
-     => glue tự tìm chỗ trống (căn 4 GiB, engine 3741 cần) rồi báo cho engine qua obor_boot_info.
+     => app giữ vùng 1536/1024/768/512/384 MB sớm, glue truyền địa chỉ và dung lượng thật cho engine.
      Hệ quả: save state chỉ nạp lại được trong cùng một lần mở app (giống bản macOS: ASLR).
   3. libco: clang luôn bật LIBCO_MPROTECT (đổi mảng dữ liệu thành mã chạy được) — iOS cấm
      => viết hàm chuyển luồng bằng hợp ngữ nằm sẵn trong __TEXT.
@@ -94,11 +94,12 @@ ARENA_OLD = '''#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm6
 /* macOS on Apple silicon'''
 ARENA_NEW = '''#if defined(OBOR_IOS)
 /* iOS (FBA Online): app chỉ có ~9-13 GB địa chỉ ảo => không có địa chỉ cố định chắc chắn trống.
- * Glue tìm chỗ trống căn 4 GiB khi nạp lõi rồi truyền cho engine (obor_boot_info.arena_base_ios). */
+ * App giữ vùng sớm, glue truyền địa chỉ và dung lượng thực qua obor_boot_info. */
 #ifdef __cplusplus
 extern "C" {
 #endif
 extern unsigned long long anybor_ios_arena_va;
+extern unsigned long long anybor_ios_arena_size;
 #ifdef __cplusplus
 }
 #endif
@@ -110,22 +111,42 @@ BOOT_OLD = '''    void (*startup_progress)(int completed, int total);
 BOOT_NEW = '''    void (*startup_progress)(int completed, int total);
 #if defined(OBOR_IOS)
     uint64_t arena_base_ios; /* FBA Online iOS: địa chỉ arena glue đã giữ */
+    uint64_t arena_size_ios; /* giới hạn thực, không vượt vùng đã giữ */
 #endif
 } obor_boot_info;'''
 for h in ("src/glue/anybor_abi.h", "src/port/libretro/anybor_abi.h"):
     patch(h, ARENA_OLD, ARENA_NEW)
     patch(h, BOOT_OLD, BOOT_NEW)
+    patch(h, '#define OBOR_ARENA_MAX_SZ (1536ULL * 1024 * 1024)', '''#define OBOR_ARENA_CAPACITY_SZ (1536ULL * 1024 * 1024)
+#if defined(OBOR_IOS)
+#define OBOR_ARENA_MAX_SZ anybor_ios_arena_size
+#else
+#define OBOR_ARENA_MAX_SZ OBOR_ARENA_CAPACITY_SZ
+#endif''')
+
+# Mảng tĩnh vẫn dùng trần biên dịch; mọi kiểm tra phạm vi dùng dung lượng runtime.
+patch("src/port/libretro/anybor_state_blocks.inc",
+      'coded_dirty_pages[(OBOR_ARENA_MAX_SZ / 4096 + 7) / 8]',
+      'coded_dirty_pages[(OBOR_ARENA_CAPACITY_SZ / 4096 + 7) / 8]')
+patch("src/engines/3741/openbor.c",
+      '_Static_assert(OBOR_ARENA_MAX_SZ < INT32_MAX, "animation identity domain");',
+      '_Static_assert(OBOR_ARENA_CAPACITY_SZ < INT32_MAX, "animation identity domain");')
 
 # biến trong từng engine (bị macho_rewrite đổi thành ký hiệu cục bộ của engine đó)
 patch("src/port/libretro/anybor_alloc.c", '''#define OBOR_ARENA_MAX OBOR_ARENA_MAX_SZ
 ''', '''#define OBOR_ARENA_MAX OBOR_ARENA_MAX_SZ
 #if defined(OBOR_IOS)
 unsigned long long anybor_ios_arena_va = 0;
+unsigned long long anybor_ios_arena_size = OBOR_ARENA_CAPACITY_SZ;
 #endif
 ''')
 
 patch("src/port/libretro/libretroport.c", '''    obor_arena_authorize(info->arena_reserved);''', '''#if defined(OBOR_IOS)
+    if (!info->arena_base_ios || info->arena_size_ios < (384ULL << 20) ||
+        info->arena_size_ios > OBOR_ARENA_CAPACITY_SZ ||
+        (info->arena_size_ios & ((1ULL << 20) - 1))) return 0;
     anybor_ios_arena_va = info->arena_base_ios;
+    anybor_ios_arena_size = info->arena_size_ios;
 #endif
     obor_arena_authorize(info->arena_reserved);''')
 
@@ -139,7 +160,10 @@ G = "src/glue/libretro.cpp"
 patch(G, '''static bool g_arena_owned;
 ''', '''static bool g_arena_owned;
 #if defined(OBOR_IOS)
-extern "C" { unsigned long long anybor_ios_arena_va = 0; }
+extern "C" {
+unsigned long long anybor_ios_arena_va = 0;
+unsigned long long anybor_ios_arena_size = OBOR_ARENA_CAPACITY_SZ;
+}
 static int anybor_ios_arena_err = 0;
 #endif
 ''')
@@ -148,8 +172,8 @@ patch(G, '''    if (!g_arena_owned) {
 #if defined(OBOR_IOS)
         {
             char why[160];
-            snprintf(why, sizeof(why), "iOS: cannot reserve %llu MB address space (errno %d). Close other apps and restart.",
-                     (unsigned long long)(OBOR_ARENA_MAX_SZ >> 20), anybor_ios_arena_err);
+            snprintf(why, sizeof(why), "iOS: cannot reserve OpenBOR address space (384-1536 MB, errno %d). Restart the app.",
+                     anybor_ios_arena_err);
             error_reason(why);
         }
 #else
@@ -158,6 +182,7 @@ patch(G, '''    if (!g_arena_owned) {
 patch(G, '''    boot.arena_reserved = g_arena_owned ? 1 : 0;''', '''    boot.arena_reserved = g_arena_owned ? 1 : 0;
 #if defined(OBOR_IOS)
     boot.arena_base_ios = anybor_ios_arena_va;
+    boot.arena_size_ios = anybor_ios_arena_size;
 #endif''')
 patch(G, '''#if defined(__APPLE__)
 #include <mach/mach.h>
@@ -171,33 +196,40 @@ patch(G, '''#elif defined(__APPLE__)
     {
         static const unsigned long long candidates[] = {''', '''#elif defined(OBOR_IOS)
     {
-        /* iPhone: xin 1,5 GB địa chỉ (chưa dùng RAM) ở CHỖ BẤT KỲ. Bản đầu đòi căn 4 GiB (thử mốc 8..60 GiB,
-         * rồi xin dư 5,5 GB) => trên máy thật hỏng hết ("snapshot address is unavailable"). Căn 4 GiB chỉ để
-         * engine 3741 lấy 32 bit thấp của địa chỉ animation làm mã số — vùng < 4 GiB nên 32 bit thấp vẫn
-         * không trùng nhau trong một lần chạy. */
-        /* Máy thật: tới lúc mở lõi thì không còn khoảng trống 1,5 GB liền nhau (errno 12) => app FBA Online giữ chỗ
-         * NGAY KHI MỞ APP rồi báo địa chỉ qua biến môi trường ANYBOR_IOS_ARENA="<địa chỉ hex>:<số byte>".
-         * Vùng đó của app => đè (MAP_FIXED) an toàn; dùng 1 lần rồi xoá biến (lỡ nạp lại lõi thì không đè nhầm). */
+        /* Nhận nguyên vùng PROT_NONE app đã giữ, không MAP_FIXED lên địa chỉ tuỳ ý.
+         * Dùng một lần rồi xoá biến; lần khởi tạo lõi sau tự xin vùng mới. */
         void *p = NULL;
         const char *env = getenv("ANYBOR_IOS_ARENA");
         if (env && *env) {
-            char *end = NULL;
-            unsigned long long a = strtoull(env, &end, 16), n = (end && *end == ':') ? strtoull(end + 1, NULL, 10) : 0;
-            unsetenv("ANYBOR_IOS_ARENA");
-            if (a && n >= OBOR_ARENA_MAX_SZ) {
-                void *q = mmap((void *)(uintptr_t)a, OBOR_ARENA_MAX_SZ, PROT_NONE,
-                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-                if (q == (void *)(uintptr_t)a) p = q;
+            char *end = NULL, *tail = NULL;
+            unsigned long long a = strtoull(env, &end, 16);
+            unsigned long long n = (end && *end == ':') ? strtoull(end + 1, &tail, 10) : 0;
+            if (a && tail && !*tail && n >= (384ULL << 20) &&
+                n <= OBOR_ARENA_CAPACITY_SZ && !(n & ((1ULL << 20) - 1))) {
+                p = (void *)(uintptr_t)a;
+                anybor_ios_arena_size = n;
             }
+            unsetenv("ANYBOR_IOS_ARENA");
         }
         if (!p) {
-            p = mmap(NULL, OBOR_ARENA_MAX_SZ, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-            anybor_ios_arena_err = p == MAP_FAILED ? errno : 0;
-            if (p == MAP_FAILED) p = NULL;
+            static const unsigned sizes_mb[] = {1536, 1024, 768, 512, 384};
+            for (unsigned mb : sizes_mb) {
+                size_t bytes = (size_t)mb << 20;
+                void *q = mmap(NULL, bytes, PROT_NONE,
+                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+                if (q != MAP_FAILED) {
+                    p = q;
+                    anybor_ios_arena_size = bytes;
+                    break;
+                }
+                anybor_ios_arena_err = errno;
+            }
         }
+        if (p) anybor_ios_arena_err = 0;
         anybor_ios_arena_va = (unsigned long long)(uintptr_t)p;
         g_arena_owned = p != NULL;
-        fprintf(stderr, "[OpenBOR] iOS arena %p errno %d\\n", p, anybor_ios_arena_err);
+        fprintf(stderr, "[OpenBOR] iOS arena %p size %llu MB errno %d\\n", p,
+                anybor_ios_arena_size >> 20, anybor_ios_arena_err);
     }
 #elif defined(__APPLE__)
     {

@@ -2444,15 +2444,20 @@ static void uiDialogs() {
 // ---------------------------------------------------------------- main
 #ifdef FBA_IOS
 #include <sys/mman.h>
-/** Giữ chỗ 1,5 GB địa chỉ cho lõi OpenBOR NGAY KHI MỞ APP (lúc mở game .pak thì iPhone không còn khoảng trống liền
- *  nhau đủ lớn => errno 12). Chỉ giữ chỗ, chưa tốn RAM. Lõi AnyBOR (bản vá iOS) đọc ANYBOR_IOS_ARENA rồi dùng đúng vùng này. */
+/** Giữ vùng địa chỉ OpenBOR sớm; ưu tiên mức lớn nhất trong danh sách, chưa cấp RAM vật lý. */
 static void reserveOpenborArena() {
-    const unsigned long long sz = 1536ull << 20;   // = OBOR_ARENA_MAX_SZ của AnyBOR
-    void* p = mmap(nullptr, (size_t)sz, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
-    if (p == MAP_FAILED) return;
-    char b[64];
-    snprintf(b, sizeof b, "%llx:%llu", (unsigned long long)(uintptr_t)p, sz);
-    setenv("ANYBOR_IOS_ARENA", b, 1);
+    unsetenv("ANYBOR_IOS_ARENA");
+    for (unsigned mb : {1536u, 1024u, 768u, 512u, 384u}) {
+        const size_t sz = (size_t)mb << 20;
+        void* p = mmap(nullptr, sz, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+        if (p == MAP_FAILED) continue;
+        char b[64];
+        snprintf(b, sizeof b, "%llx:%llu", (unsigned long long)(uintptr_t)p, (unsigned long long)sz);
+        if (setenv("ANYBOR_IOS_ARENA", b, 1) != 0) { munmap(p, sz); return; }
+        fprintf(stderr, "[OpenBOR] Reserved %u MB address space at %p\n", mb, p);
+        return;
+    }
+    fprintf(stderr, "[OpenBOR] Early arena reservation failed (384–1536 MB)\n");
 }
 #endif
 
