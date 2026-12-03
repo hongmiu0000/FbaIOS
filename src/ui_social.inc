@@ -429,19 +429,41 @@ static void uiInvites() {
 /** Hộp tạo phòng: tên phòng, mật khẩu, độ trễ (createRoomDialog bên Android). */
 static void uiCreateRoomDialog() {
     if (g_createDlg) { ImGui::OpenPopup("Tạo phòng###crt"); g_createDlg = false; }
+#ifdef FBA_IOS
+    ImVec2 view = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(480.f, view.x - 20), 0));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(view.x - 20, view.y - 24));
+#else
     ImGui::SetNextWindowSize(ImVec2(480, 0));
+#endif
     if (!ImGui::BeginPopupModal("Tạo phòng###crt", nullptr, ImGuiWindowFlags_NoResize)) return;
     float cw = ImGui::GetContentRegionAvail().x;
     ui::textCol(ui::SUB, "Game");
+#ifdef FBA_IOS
+    ImGui::TextWrapped("%s\n%s.zip", g_createRom.title.c_str(), g_createRom.set.c_str());
+#else
     ui::badge((g_createRom.title + "  ·  " + g_createRom.set + ".zip").c_str(), ui::BLUE_BG, ui::BLUE_FG);
+#endif
     ui::textCol(ui::SUB, "Tên phòng");
     ui::input("##rt", "tên phòng", g_roomTitle, sizeof g_roomTitle, cw);
+#ifdef FBA_IOS
+    ui::subText("Mật khẩu (để trống = ai cũng vào được)");
+#else
     ui::textCol(ui::SUB, "Mật khẩu (để trống = ai cũng vào được)");
+#endif
     ui::input("##rp", "không bắt buộc", g_roomPass, sizeof g_roomPass, cw);
+#ifdef FBA_IOS
+    ui::subText("Độ trễ phím (khung hình): mạng chậm thì tăng lên");
+#else
     ui::textCol(ui::SUB, "Độ trễ phím (khung hình): mạng chậm thì tăng lên");
+#endif
     const int ds[] = {2, 3, 4, 5, 6};
     for (int i = 0; i < 5; ++i) {
+#ifdef FBA_IOS
+        if (i && cw >= 390) ImGui::SameLine(0, 6);
+#else
         if (i) ImGui::SameLine(0, 6);
+#endif
         ImGui::PushID(i);
         if (ui::chip(ds[i] == 3 ? "3 (khuyên dùng)" : std::to_string(ds[i]).c_str(), g_roomDelay == ds[i], ImVec2(ds[i] == 3 ? 150 : 52, 34))) g_roomDelay = ds[i];
         ImGui::PopID();
@@ -451,7 +473,12 @@ static void uiCreateRoomDialog() {
     if (isFightingGame(joinPath(A.base, "data"), g_createRom.set, A.db.get(g_createRom.set) ? A.db.get(g_createRom.set)->parent : ""))
         ui::subText("Game đối kháng: máy chủ tự ghi trận để xem lại (tab Xem lại).");
     ImGui::Dummy(ImVec2(0, 4));
-    if (ui::orange(g_inviteUid.empty() ? "Tạo & chơi ngay" : "Tạo phòng & mời", ImVec2((cw - 10) / 2, 42))) {
+#ifdef FBA_IOS
+    float actionWidth = cw;
+#else
+    float actionWidth = (cw - 10) / 2;
+#endif
+    if (ui::orange(g_inviteUid.empty() ? "Tạo & chơi ngay" : "Tạo phòng & mời", ImVec2(actionWidth, 42))) {
         ImGui::CloseCurrentPopup();
         RomEntry r = g_createRom;
         std::string t = trim(g_roomTitle);
@@ -459,8 +486,10 @@ static void uiCreateRoomDialog() {
         createRoom(r, t.empty() ? r.title : t, trim(g_roomPass), g_roomDelay);
         return;
     }
+#ifndef FBA_IOS
     ImGui::SameLine();
-    if (ui::soft("Huỷ", ImVec2((cw - 10) / 2, 42))) { g_inviteUid.clear(); ImGui::CloseCurrentPopup(); }
+#endif
+    if (ui::soft("Huỷ", ImVec2(actionWidth, 42))) { g_inviteUid.clear(); ImGui::CloseCurrentPopup(); }
     ImGui::EndPopup();
 }
 

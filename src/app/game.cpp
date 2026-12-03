@@ -224,7 +224,11 @@ std::string Game::load(const Paths& p, const std::string& set, const std::string
     auto& e = Engine::get();
     if (!fileExists(p.core)) return "Thiếu lõi giả lập: " + p.core;
     std::string err = e.load(p.core, p.system, p.saves, loadPath, overrides);
+#ifdef FBA_IOS
+    writeFile(joinPath(p.saves, set + ".zip.load.log"), e.logText() + "\n" + err);
+#else
     writeFile(joinPath(exeDir(), "fbapc_log.txt"), e.logText());   // nhật ký nạp game (gửi khi cần sửa lỗi)
+#endif
     if (!err.empty()) return err;
     loaded_ = true;
     buildButtons();
@@ -248,6 +252,9 @@ std::string Game::loadPak(const Paths& p, const std::string& pak) {
     auto& e = Engine::get();
     std::string err = e.load(p.openborCore, p.system, p.saves, pak, "");
     writeFile(joinPath(p.saves, "openbor_log.txt"), e.logText());   // nhật ký nạp game (gửi khi cần sửa lỗi)
+#ifdef FBA_IOS
+    writeFile(joinPath(p.saves, set_ + ".pak.load.log"), e.logText() + "\n" + err);
+#endif
     if (!err.empty()) return err;
     loaded_ = true;
     pak_ = true;

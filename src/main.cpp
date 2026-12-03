@@ -433,14 +433,24 @@ static std::string prepareHostDat(const std::string& set, const std::string& dat
 }
 
 static void playOffline(const RomEntry& r) {
+#ifdef FBA_IOS
+    const std::string logPath = joinPath(A.paths.saves, r.set + (r.pak ? ".pak.load.log" : ".zip.load.log"));
+    writeFile(logPath, "Đang chuẩn bị " + baseName(r.file) + "…\n");
+    auto loadError = [&](const std::string& error) {
+        writeFile(logPath, readFile(logPath) + "\n" + error);
+        A.modalMsg = error;
+    };
+#else
+    auto loadError = [](const std::string& error) { A.modalMsg = error; };
+#endif
     if (r.pak) {   // OpenBOR: nạp thẳng file .pak bằng lõi AnyBOR
         std::string err = A.game.loadPak(A.paths, r.file);
-        if (!err.empty()) { A.modalMsg = err; return; }
+        if (!err.empty()) { loadError(err); return; }
         enterGame();
         return;
     }
     std::string dat = localDat(r.set);
-    if (!A.db.has(r.set) && dat.empty() && !g_datErr.empty()) { A.modalMsg = g_datErr; return; }
+    if (!A.db.has(r.set) && dat.empty() && !g_datErr.empty()) { loadError(g_datErr); return; }
     auto miss = missingZips(A.db, A.paths.romDir, r.set);
     for (auto& line : split(dat, '\n'))
         if (startsWith(line, "//@base:")) { std::string b = trim(line.substr(8)); if (!fileExists(joinPath(A.paths.romDir, b + ".zip"))) miss.push_back(b); }
@@ -452,7 +462,7 @@ static void playOffline(const RomEntry& r) {
         std::string hack = RomMatch::ensureKnownHack(A.paths.romDir, r.set);
         if (!hack.empty()) err = A.game.load(A.paths, r.set, hack, "", false);
     }
-    if (!err.empty()) { A.modalMsg = err; return; }
+    if (!err.empty()) { loadError(err); return; }
     if (!A.game.notice.empty()) { toast(A.game.notice); A.game.notice.clear(); }
     enterGame();
 }
@@ -693,8 +703,16 @@ static bool header(const char* title, bool back, const std::function<void()>& ri
     bool pressed = false;
     ImGui::SetCursorScreenPos(ImVec2(p.x + 14, p.y + 13));
     if (back) { pressed = ui::headButton("##back", ui::icon("ui/back.png"), "Quay lại", 42); ImGui::SameLine(0, 10); }
+#ifdef FBA_IOS
+    bool compactLibrary = !back && !strcmp(title, "FBA Online") && w < 430;
+    if (!compactLibrary)
+#endif
     if (auto lg = ui::icon("ui/logo.png")) { ImGui::Image(lg, ImVec2(44, 44)); ImGui::SameLine(0, 12); }
+#ifdef FBA_IOS
+    ImGui::PushFont(compactLibrary ? ui::fontSmall() : ui::fontBig());
+#else
     ImGui::PushFont(ui::fontBig());
+#endif
     ImVec2 tp = ImGui::GetCursorScreenPos();
     float th = ImGui::GetTextLineHeight();
     tp.y = p.y + (h - th) * .5f;
@@ -743,9 +761,56 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
     ImGui::PopStyleVar();
     if (idx.empty()) {
         ImGui::Dummy(ImVec2(0, 20));
+#ifdef FBA_IOS
+        ui::subText(A.roms.empty() ? "Chưa có game. Chép file .zip / .pak vào Tệp → Trên iPhone → FBA Online → roms, rồi bấm làm mới."
+                                   : "Không có game nào khớp \"%s\".", A.search);
+#else
         ui::subText(A.roms.empty() ? "Chưa có game. Vào Tệp → Chọn thư mục ROM… (thư mục chứa file .zip / game OpenBOR .pak), hoặc tải ROM từ Drive."
                                    : "Không có game nào khớp \"%s\".", A.search);
+#endif
     }
+#ifdef FBA_IOS
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 8));
+    ImGuiListClipper list;
+    const float rowHeight = 72;
+    list.Begin((int)idx.size(), rowHeight);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    while (list.Step()) {
+        for (int k = list.DisplayStart; k < list.DisplayEnd; ++k) {
+            const auto& r = A.roms[idx[k]];
+            ImGui::PushID(r.file.c_str());
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float width = ImGui::GetContentRegionAvail().x;
+            ImVec2 end(p.x + width, p.y + 64);
+            bool click = ImGui::InvisibleButton("##game", ImVec2(width, 64));
+            bool hovered = ImGui::IsItemHovered();
+            draw->AddRectFilled(p, end, ui::col(hovered ? ui::SURFACE : ui::BG), 14);
+            draw->AddRect(p, end, ui::col(ui::LINE), 14);
+            gameIcon(draw, ImVec2(p.x + 10, p.y + 10), 44);
+            float tx = p.x + 64;
+            draw->PushClipRect(ImVec2(tx, p.y + 4), ImVec2(end.x - 24, end.y - 4), true);
+            std::string filename = baseName(r.file);
+            ImGui::RenderTextEllipsis(draw, ImVec2(tx, p.y + 10), ImVec2(end.x - 24, p.y + 32), end.x - 24, end.x - 24, filename.c_str(), nullptr, nullptr);
+            ImGui::PushFont(ui::fontSmall());
+            std::string subtitle = r.pak ? "OpenBOR · Chơi một mình" : r.title;
+            ImGui::PushStyleColor(ImGuiCol_Text, ui::vcol(ui::SUB));
+            ImGui::RenderTextEllipsis(draw, ImVec2(tx, p.y + 36), ImVec2(end.x - 24, end.y - 4), end.x - 24, end.x - 24, subtitle.c_str(), nullptr, nullptr);
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+            draw->PopClipRect();
+            draw->AddText(ImVec2(end.x - 18, p.y + 20), ui::col(ui::HEAD), "›");
+            if (click && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 64.f) {
+                *picked = r;
+                if (infoClicked) *infoClicked = true;
+                chosen = true;
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::PopStyleVar();
+    ImGui::EndChild();
+    return chosen;
+#else
     float avail = ImGui::GetContentRegionAvail().x;
     const float gap = 14, cardH = 74;
     int cols = std::max(1, (int)((avail + gap) / (420 + gap)));
@@ -804,6 +869,7 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
     }
     ImGui::EndChild();
     return chosen;
+#endif
 }
 
 // ---- bản vá IPS (giống FBNeo): <thư mục game>/.ips/<game>/ hoặc ips/<game>/ — file .dat mô tả + file .ips
@@ -841,7 +907,11 @@ static std::vector<RomMatch::Candidate> g_drvList;
 /** Công cụ tự sửa: liệt kê các driver FBNeo giống zip nhất để chọn thử (driverPicker bên Android). */
 static void uiDriverPicker() {
     if (g_drvOpen) { ImGui::OpenPopup("Chọn driver khác"); g_drvOpen = false; }
+#ifdef FBA_IOS
+    ImGui::SetNextWindowSize(ImVec2(std::min(620.f, ImGui::GetIO().DisplaySize.x - 20), std::min(560.f, ImGui::GetIO().DisplaySize.y - 24)));
+#else
     ImGui::SetNextWindowSize(ImVec2(620, 560));
+#endif
     if (!ImGui::BeginPopupModal("Chọn driver khác", nullptr, ImGuiWindowFlags_NoResize)) return;
     if (g_drvLoading) {
         ui::subText("Đang so sánh %s.zip với các game FBNeo…", g_drvSet.c_str());
@@ -881,6 +951,25 @@ static void uiDriverPicker() {
 
 /** Bảng thông tin game (showInfo bên Android). */
 #ifdef FBA_IOS
+static void gameLogButton(const RomEntry& r) {
+    static std::string log;
+    if (ui::soft("Xem log", ImVec2(ImGui::GetContentRegionAvail().x, 38))) {
+        log = readFile(joinPath(A.paths.saves, r.set + (r.pak ? ".pak.load.log" : ".zip.load.log")));
+        ImGui::OpenPopup("Nhật ký nạp game");
+    }
+    ImVec2 view = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(500.f, view.x - 32), std::min(360.f, view.y - 60)));
+    if (ImGui::BeginPopupModal("Nhật ký nạp game", nullptr, ImGuiWindowFlags_NoResize)) {
+        ImGui::TextWrapped("%s — nhật ký lần nạp gần nhất", baseName(r.file).c_str());
+        ImGui::BeginChild("logText", ImVec2(0, -48), ImGuiChildFlags_Borders);
+        if (log.empty()) ImGui::TextWrapped("Chưa có nhật ký cho game này. Bấm Chơi để nạp game trước.");
+        else { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(log.c_str()); ImGui::PopTextWrapPos(); }
+        ImGui::EndChild();
+        if (ui::soft("Đóng log", ImVec2(ImGui::GetContentRegionAvail().x, 38))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
 /** Thẻ thông tin game OpenBOR (.pak): chơi + bản vá full nhân vật (giống thẻ .pak bên Android). */
 static void uiPakInfo(const RomEntry& r) {
     static std::string checked;
@@ -890,11 +979,11 @@ static void uiPakInfo(const RomEntry& r) {
     ImGui::Dummy(ImVec2(64, 64));
     ImGui::SameLine(0, 14);
     ImGui::BeginGroup();
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400);
-    ImGui::PushFont(ui::fontBig()); ui::textCol(ui::TEXT, "%s", r.title.c_str()); ImGui::PopFont();
+    ImGui::PushTextWrapPos(ImGui::GetWindowContentRegionMax().x);
+    ImGui::PushFont(ui::fontBig()); ImGui::TextWrapped("%s", baseName(r.file).c_str()); ImGui::PopFont();
+    ui::subText("%s", r.title.c_str());
+    ui::subText("OpenBOR · Offline");
     ImGui::PopTextWrapPos();
-    ui::badge((r.set + ".pak").c_str(), ui::BLUE_BG, ui::BLUE_FG);
-    ImGui::SameLine(); ui::badge("OpenBOR", 0xD9F2E4, 0x1E7A4C);
     ImGui::EndGroup();
     ImGui::Dummy(ImVec2(0, 6));
     ui::subText("Game OpenBOR chạy bằng lõi AnyBOR (giống app Android), chơi một mình. Phím: Đánh / Nhảy / Chiêu / Đòn 2.\n"
@@ -904,7 +993,6 @@ static void uiPakInfo(const RomEntry& r) {
     ui::textCol(ui::HEAD, "Bản vá full nhân vật");
     auto st = g_savPatch.state();
     bool mine = g_savPatch.game() == r.set;
-    float hw = (ImGui::GetContentRegionAvail().x - 10) / 2;
     if (!mine || st == SavePatch::CHECKING) ui::subText("Đang hỏi máy chủ…");
     else if (st == SavePatch::NONE) ui::subText("Máy chủ chưa có bản vá cho game này.");
     else if (st == SavePatch::DOWNLOADING) {
@@ -919,9 +1007,8 @@ static void uiPakInfo(const RomEntry& r) {
                 ui::textCol(0xC77A2E, "Chưa vá được: bấm Chơi ngay, vào game CHỌN NHÂN VẬT, thoát ra rồi vá.");
             else {
                 bool p1 = SavePatch::patched(A.paths.saves, r.set, h, false), pa = SavePatch::patched(A.paths.saves, r.set, h, true);
-                if (ui::blue(p1 ? "✓ Đã vá 1 core (vá lại)" : "Vá 1 core", ImVec2(hw, 38))) g_savPatch.install(A.paths.saves, false);
-                ImGui::SameLine(0, 10);
-                if (ui::blue(pa ? "✓ Đã vá full core (vá lại)" : "Vá full core", ImVec2(hw, 38))) g_savPatch.install(A.paths.saves, true);
+                if (ui::blue(p1 ? "✓ Đã vá 1 core (vá lại)" : "Vá 1 core", ImVec2(ImGui::GetContentRegionAvail().x, 38))) g_savPatch.install(A.paths.saves, false);
+                if (ui::blue(pa ? "✓ Đã vá full core (vá lại)" : "Vá full core", ImVec2(ImGui::GetContentRegionAvail().x, 38))) g_savPatch.install(A.paths.saves, true);
                 ui::subText("Vá 1 core rồi vào game vẫn chưa full nhân vật thì dùng \"Vá full core\". File cũ giữ thành .bak.");
             }
         }
@@ -930,8 +1017,11 @@ static void uiPakInfo(const RomEntry& r) {
         if (st == SavePatch::ERROR && h.id.empty() && ui::soft("Thử lại", ImVec2(120, 34))) g_savPatch.check(r.set);
     }
     ImGui::Dummy(ImVec2(0, 8));
-    float bw = (ImGui::GetContentRegionAvail().x - 10) / 2;
-    if (ui::orange("▶  Chơi ngay", ImVec2(bw, 42)) && st != SavePatch::DOWNLOADING) {
+    float bw = ImGui::GetContentRegionAvail().x;
+    ImGui::BeginDisabled(st == SavePatch::DOWNLOADING);
+    bool play = ui::orange("▶  Chơi ngay", ImVec2(bw, 42));
+    ImGui::EndDisabled();
+    if (play) {
         ImGui::CloseCurrentPopup();
         RomEntry x = r;
         checked.clear();
@@ -939,7 +1029,7 @@ static void uiPakInfo(const RomEntry& r) {
         playOffline(x);
         return;
     }
-    ImGui::SameLine(0, 10);
+    gameLogButton(r);
     if (ui::soft("Đóng", ImVec2(bw, 42))) { ImGui::CloseCurrentPopup(); checked.clear(); }
     ImGui::EndPopup();
 }
@@ -947,7 +1037,13 @@ static void uiPakInfo(const RomEntry& r) {
 
 static void uiGameInfo() {
     if (g_infoOpen) { ImGui::OpenPopup("Thông tin game"); g_infoOpen = false; g_ipsSel.clear(); }
+#ifdef FBA_IOS
+    ImVec2 view = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(520.f, view.x - 20), 0));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(view.x - 20, view.y - 24));
+#else
     ImGui::SetNextWindowSize(ImVec2(520, 0));
+#endif
     if (!ImGui::BeginPopupModal("Thông tin game", nullptr, ImGuiWindowFlags_NoResize)) return;
     auto& r = g_info;
 #ifdef FBA_IOS
@@ -959,16 +1055,32 @@ static void uiGameInfo() {
     ImGui::Dummy(ImVec2(64, 64));
     ImGui::SameLine(0, 14);
     ImGui::BeginGroup();
+#ifdef FBA_IOS
+    ImGui::PushTextWrapPos(ImGui::GetWindowContentRegionMax().x);
+    ImGui::PushFont(ui::fontBig()); ImGui::TextWrapped("%s", baseName(r.file).c_str()); ImGui::PopFont();
+    ui::subText("%s", r.title.c_str());
+    ImGui::PopTextWrapPos();
+#else
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400);
     ImGui::PushFont(ui::fontBig()); ui::textCol(ui::TEXT, "%s", r.title.c_str()); ImGui::PopFont();
     ImGui::PopTextWrapPos();
     ui::badge((r.set + ".zip").c_str(), ui::BLUE_BG, ui::BLUE_FG);
-    if (!r.known) { ImGui::SameLine(); ui::badge("hack / đổi tên", 0xFFE9B8, 0xB07A1E); }
+#endif
+    if (!r.known) {
+#ifndef FBA_IOS
+        ImGui::SameLine();
+#endif
+        ui::badge("hack / đổi tên", 0xFFE9B8, 0xB07A1E);
+    }
     ImGui::EndGroup();
     ImGui::Dummy(ImVec2(0, 6));
     auto row = [](const char* k, const std::string& v) {
         if (v.empty()) return;
-        ui::textCol(ui::SUB, "%s", k); ImGui::SameLine(120); ImGui::TextWrapped("%s", v.c_str());
+        ui::textCol(ui::SUB, "%s", k);
+#ifndef FBA_IOS
+        ImGui::SameLine(120);
+#endif
+        ImGui::TextWrapped("%s", v.c_str());
     };
     if (m) {
         row("Năm", m->year); row("Hãng", m->company); row("Phần cứng", m->hardware);
@@ -980,7 +1092,11 @@ static void uiGameInfo() {
         if (ui::blue("Chọn driver khác…", ImVec2(200, 36))) { ImGui::CloseCurrentPopup(); g_drvSet = r.set; g_drvOpen = true; g_drvList.clear(); g_drvLoading = true; }
     }
     ImGui::Dummy(ImVec2(0, 8));
+#ifdef FBA_IOS
+    float bw = ImGui::GetContentRegionAvail().x;
+#else
     float bw = (ImGui::GetContentRegionAvail().x - 20) / 3;
+#endif
     auto ips = ipsList(r.set);
     if (!ips.empty()) {
         ui::textCol(ui::HEAD, "Bản vá IPS (chơi một mình)");
@@ -999,13 +1115,19 @@ static void uiGameInfo() {
         playOffline(x);
         return;
     }
+#ifndef FBA_IOS
     ImGui::SameLine();
+#endif
     if (ui::blue("Tạo phòng online", ImVec2(bw, 42))) {
         ImGui::CloseCurrentPopup();
         if (A.lobby.state() != Lobby::ONLINE) { A.screen = App::ONLINE; toast("Đăng nhập trước rồi tạo phòng"); }
         else { openCreateDialog(r); }
     }
+#ifdef FBA_IOS
+    gameLogButton(r);
+#else
     ImGui::SameLine();
+#endif
     if (ui::soft("Đóng", ImVec2(bw, 42))) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
@@ -1050,6 +1172,81 @@ static void countChip(const char* icon, const std::string& text) {
 }
 
 static void uiLibrary() {
+#ifdef FBA_IOS
+    header("FBA Online", false, [] {
+        rightButtons(2);
+        if (ui::headButton("##rf", ui::icon("ui/refresh.png"), "Làm mới")) rescan();
+        ImGui::SameLine(0, 8);
+        if (ui::headButton("##mo", ui::icon("ui/more.png"), "Thêm")) ImGui::OpenPopup("libraryMore");
+        if (ImGui::BeginPopup("libraryMore")) {
+            if (ImGui::MenuItem("Cài đặt")) A.screen = App::SETTINGS;
+            if (ImGui::MenuItem("Giới thiệu")) g_showAbout = true;
+            ImGui::Separator();
+            static char download[64] = "";
+            ui::input("##download", "Tên ROM, vd kof98", download, sizeof download, 200);
+            if (ui::blue("Tải từ Drive", ImVec2(200, 36)) && !trim(download).empty()) {
+                openDriveDownload(download); download[0] = 0; ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+    });
+    enterBody();
+    static bool searching = false;
+    static float searchProgress = 0;
+    if (A.search[0]) searching = true;
+    float step = ImGui::GetIO().DeltaTime / .25f;
+    searchProgress = searching ? std::min(1.f, searchProgress + step) : std::max(0.f, searchProgress - step);
+    float reveal = 1.f - std::pow(1.f - searchProgress, 3.f);
+    float width = ImGui::GetContentRegionAvail().x;
+    float onlineWidth = std::max(1.f, width - 52);
+    ImVec2 start = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    ImGui::BeginDisabled(searching || searchProgress > 0);
+    bool online = ImGui::InvisibleButton("##online", ImVec2(onlineWidth, 50));
+    ImGui::EndDisabled();
+    draw->PushClipRect(start, ImVec2(start.x + onlineWidth, start.y + 50), true);
+    ui::gradient(draw, start, ImVec2(start.x + onlineWidth, start.y + 50), ui::ORANGE1, ui::ORANGE2, 14);
+    float textX = start.x + 12 - 28 * reveal;
+    ImU32 onlineText = IM_COL32(255, 255, 255, (int)(255 * (1 - reveal)));
+    draw->AddText(ImVec2(textX, start.y + 7), onlineText, "CHƠI ONLINE");
+    ImGui::PushFont(ui::fontSmall());
+    draw->AddText(ImVec2(textX, start.y + 30), onlineText, "Tạo phòng · Vào phòng · Chat");
+    ImGui::PopFont();
+    draw->PopClipRect();
+    if (online) A.screen = App::ONLINE;
+    if (searchProgress > 0) {
+        ImGui::PushClipRect(ImVec2(start.x + onlineWidth * (1 - reveal), start.y), ImVec2(start.x + onlineWidth, start.y + 50), true);
+        draw->AddRectFilled(start, ImVec2(start.x + onlineWidth, start.y + 50), ui::col(ui::BG), 14);
+        ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 3));
+        bool hadQuery = A.search[0] != 0;
+        ImGui::BeginDisabled(!searching);
+        ui::input("##search", "Tìm game…", A.search, sizeof A.search, onlineWidth);
+        ImGui::EndDisabled();
+        if ((hadQuery && !A.search[0]) || ImGui::IsKeyPressed(ImGuiKey_Escape)) { searching = false; A.search[0] = 0; }
+        ImGui::PopClipRect();
+    }
+    ImGui::SetCursorScreenPos(ImVec2(start.x + onlineWidth + 6, start.y));
+    if (ImGui::InvisibleButton("##searchToggle", ImVec2(46, 50))) { searching = !searching; if (!searching) A.search[0] = 0; }
+    ImVec2 button(start.x + onlineWidth + 6, start.y);
+    draw->AddRectFilled(button, ImVec2(button.x + 46, button.y + 50), ui::col(ui::SURFACE), 14);
+    ImU32 ink = ui::col(ui::HEAD);
+    if (searching) {
+        draw->AddLine(ImVec2(button.x + 16, button.y + 18), ImVec2(button.x + 30, button.y + 32), ink, 2);
+        draw->AddLine(ImVec2(button.x + 30, button.y + 18), ImVec2(button.x + 16, button.y + 32), ink, 2);
+    } else {
+        draw->AddCircle(ImVec2(button.x + 21, button.y + 23), 7, ink, 0, 2);
+        draw->AddLine(ImVec2(button.x + 26, button.y + 28), ImVec2(button.x + 32, button.y + 34), ink, 2);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 50));
+    ImGui::Dummy(ImVec2(0, 0));
+    ImGui::Dummy(ImVec2(0, 4));
+    countChip("ui/gamepad.png", std::to_string(A.roms.size()) + " GAME · roms");
+    ImGui::Dummy(ImVec2(0, 4));
+    RomEntry selected;
+    bool info = false;
+    if (romGrid("lib", "", &selected, &info)) { g_info = selected; g_infoOpen = true; }
+    leaveBody();
+#else
     header("FBA Online", false, [] {
         rightButtons(4);
         if (ui::headButton("##rf", ui::icon("ui/refresh.png"), "Quét lại thư mục game")) { rescan(); toast("Đã quét lại: " + std::to_string(A.roms.size()) + " game"); }
@@ -1084,6 +1281,7 @@ static void uiLibrary() {
     else if (info) { infoRom = r; infoAt = now() + ImGui::GetIO().MouseDoubleClickTime; }
     if (infoAt > 0 && now() >= infoAt) { infoAt = 0; g_info = infoRom; g_infoOpen = true; }
     leaveBody();
+#endif
 }
 
 // ---- online
@@ -1216,10 +1414,16 @@ static void uiOnline() {
     if (g_onlineTab == 0) {
         if (g_creating) {
             if (ui::soft("‹  Quay lại", ImVec2(130, 40))) g_creating = false;
+#ifndef FBA_IOS
             ImGui::SameLine(0, 14);
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 8);
+#endif
             ui::textCol(ui::HEAD, "Chọn game để tạo phòng");
+#ifdef FBA_IOS
+            ui::input("##search", "Tìm game…", A.search, sizeof A.search, ImGui::GetContentRegionAvail().x);
+#else
             ui::input("##search", "Tìm game…", A.search, sizeof A.search, 360);
+#endif
             RomEntry r;
             bool info = false;
             if (romGrid("create", "Tạo phòng", &r, &info) || info) { g_creating = false; openCreateDialog(r); }
@@ -2600,7 +2804,11 @@ int main(int, char**) {
         uiSystemDialogs();
         if (A.fetch.running()) {
             ImGui::SetNextWindowPos(ImVec2(W / 2.f, H / 2.f), 0, ImVec2(.5f, .5f));
+#ifdef FBA_IOS
+            ImGui::SetNextWindowSize(ImVec2(std::min(460.f, W - 20.f), 0));
+#else
             ImGui::SetNextWindowSize(ImVec2(460, 0));
+#endif
             ImGui::Begin("fetch", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
             uint64_t d = A.fetch.done(), t = A.fetch.total();
             ui::cardTitle(ui::icon("ui/s_folder.png"), "Đang tải ROM từ Drive");
@@ -2615,7 +2823,12 @@ int main(int, char**) {
         }
         // thông báo lỗi
         if (!A.modalMsg.empty() && !ImGui::IsPopupOpen("Thông báo")) ImGui::OpenPopup("Thông báo");
+#ifdef FBA_IOS
+        ImGui::SetNextWindowSize(ImVec2(std::min(500.f, W - 20.f), 0));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(W - 20.f, H - 24.f));
+#else
         ImGui::SetNextWindowSize(ImVec2(500, 0));
+#endif
         if (ImGui::BeginPopupModal("Thông báo", nullptr, ImGuiWindowFlags_NoResize)) {
             ImGui::PushTextWrapPos();
             ImGui::TextUnformatted(A.modalMsg.c_str());
