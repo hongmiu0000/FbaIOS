@@ -17,6 +17,9 @@ git -C "$W" clean -fdxq
 python3 core/anybor/ios_patch.py "$W"
 
 export IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+# vài bước chỉ dùng CPPFLAGS (vd libpng: pnglibconf.out chạy bộ tiền xử lý không kèm CFLAGS) => không có -isysroot
+# => "sys/types.h not found". SDKROOT = thư mục SDK mặc định cho mọi lần gọi clang.
+export SDKROOT=$IOS_SDK
 export CC=$(xcrun --sdk iphoneos -f clang) CXX=$(xcrun --sdk iphoneos -f clang++)
 export AR=$(xcrun -f ar) RANLIB=$(xcrun -f ranlib) STRIP=$(xcrun -f strip) LD=$(xcrun -f ld) NM=$(xcrun -f nm)
 export IPHONEOS_DEPLOYMENT_TARGET=14.0
