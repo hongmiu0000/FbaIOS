@@ -656,7 +656,28 @@ static const char* kAspectNames[] = {"Gốc (theo game)", "4:3", "16:9", "Full (
 static void setSmooth(int m) { A.smooth = m == 3 ? 3 : 1; A.cfg.set("smooth", std::to_string(A.smooth)); A.cfg.save(); }
 static void setAspect(int m) { A.aspectMode = m; A.cfg.set("aspect", std::to_string(m)); A.cfg.save(); }
 
-static void rescan() { A.roms = scanRoms(A.paths.romDir, A.db); }
+#ifdef FBA_IOS
+static std::map<std::string, std::string> g_gameIcons;
+static std::map<std::string, ImTextureID> g_gameIconTextures;
+#endif
+static void rescan() {
+    A.roms = scanRoms(A.paths.romDir, A.db);
+#ifdef FBA_IOS
+    for (auto& entry : g_gameIconTextures)
+        if (entry.second) SDL_DestroyTexture((SDL_Texture*)(intptr_t)entry.second);
+    g_gameIconTextures.clear();
+    g_gameIcons.clear();
+    for (const char* folder : {".info/icon", ".info/icons", "icon", "icons", "Icon", "Icons"}) {
+        std::string dir = joinPath(A.paths.romDir, folder);
+        for (const auto& name : listDir(dir)) {
+            if (!(endsWithI(name, ".png") || endsWithI(name, ".jpg") || endsWithI(name, ".jpeg") ||
+                  endsWithI(name, ".bmp") || endsWithI(name, ".gif"))) continue;
+            std::string path = joinPath(dir, name);
+            if (!isDir(path)) g_gameIcons.emplace(lower(stemOf(name)), path);
+        }
+    }
+#endif
+}
 
 static void pickFolder() {
 #ifdef _WIN32
@@ -741,9 +762,27 @@ static void enterBody() {
 static void leaveBody() { ImGui::EndChild(); }
 
 // ---- thẻ game
-static void gameIcon(ImDrawList* dl, ImVec2 p, float s) {
+static void gameIcon(ImDrawList* dl, ImVec2 p, float s, const RomEntry& rom) {
     dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s), ui::col(ui::SURFACE), 12);
-    if (auto ic = ui::icon("ui/default_icon.png")) dl->AddImage(ic, ImVec2(p.x + 3, p.y + 3), ImVec2(p.x + s - 3, p.y + s - 3));
+    ImTextureID ic = 0;
+#ifdef FBA_IOS
+    auto image = g_gameIcons.find(lower(rom.set));
+    if (image == g_gameIcons.end() && !rom.pak) {
+        const GameMeta* meta = A.db.get(rom.set);
+        if (meta && !meta->parent.empty()) image = g_gameIcons.find(lower(meta->parent));
+    }
+    if (image != g_gameIcons.end()) {
+        auto cached = g_gameIconTextures.find(image->second);
+        if (cached == g_gameIconTextures.end()) {
+            ic = ui::textureFromImage(readFile(image->second));
+            g_gameIconTextures.emplace(image->second, ic);
+        } else ic = cached->second;
+    }
+    if (!ic) ic = ui::icon(rom.pak ? "ui/openbor_icon.png" : "ui/arcade_joystick.png");
+#else
+    ic = ui::icon("ui/default_icon.png");
+#endif
+    if (ic) dl->AddImage(ic, ImVec2(p.x + 3, p.y + 3), ImVec2(p.x + s - 3, p.y + s - 3));
 }
 
 /** Lưới thẻ game (cardHolder bên Android). Trả về true khi bấm nút hành động. dbl = bấm đúp vào thẻ. */
@@ -786,7 +825,7 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
             bool hovered = ImGui::IsItemHovered();
             draw->AddRectFilled(p, end, ui::col(hovered ? ui::SURFACE : ui::BG), 14);
             draw->AddRect(p, end, ui::col(ui::LINE), 14);
-            gameIcon(draw, ImVec2(p.x + 10, p.y + 10), 44);
+            gameIcon(draw, ImVec2(p.x + 10, p.y + 10), 44, r);
             float tx = p.x + 64;
             draw->PushClipRect(ImVec2(tx, p.y + 4), ImVec2(end.x - 24, end.y - 4), true);
             std::string filename = baseName(r.file);
@@ -837,7 +876,7 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
                 ui::shadow(dl, p, e, 14);
                 dl->AddRectFilled(p, e, ui::col(hov ? 0xF7FBFE : ui::BG), 14);
                 dl->AddRect(p, e, ui::col(hov ? ui::SEA : ui::LINE), 14, 0, hov ? 1.6f : 1.1f);
-                gameIcon(dl, ImVec2(p.x + 12, p.y + 13), 48);
+                gameIcon(dl, ImVec2(p.x + 12, p.y + 13), 48, r);
                 float bw = ImGui::CalcTextSize(action).x + 36;
                 float tx = p.x + 74, tw = cw - 74 - bw - 22;
                 dl->PushClipRect(ImVec2(tx, p.y), ImVec2(tx + tw, e.y), true);
@@ -975,7 +1014,7 @@ static void uiPakInfo(const RomEntry& r) {
     static std::string checked;
     if (checked != r.set) { checked = r.set; g_savPatch.check(r.set); }
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    gameIcon(dl, ImGui::GetCursorScreenPos(), 64);
+    gameIcon(dl, ImGui::GetCursorScreenPos(), 64, r);
     ImGui::Dummy(ImVec2(64, 64));
     ImGui::SameLine(0, 14);
     ImGui::BeginGroup();
@@ -1051,7 +1090,7 @@ static void uiGameInfo() {
 #endif
     const GameMeta* m = A.db.get(r.set);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    gameIcon(dl, ImGui::GetCursorScreenPos(), 64);
+    gameIcon(dl, ImGui::GetCursorScreenPos(), 64, r);
     ImGui::Dummy(ImVec2(64, 64));
     ImGui::SameLine(0, 14);
     ImGui::BeginGroup();
