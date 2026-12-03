@@ -140,8 +140,21 @@ patch(G, '''static bool g_arena_owned;
 ''', '''static bool g_arena_owned;
 #if defined(OBOR_IOS)
 extern "C" { unsigned long long anybor_ios_arena_va = 0; }
+static int anybor_ios_arena_err = 0;
 #endif
 ''')
+patch(G, '''    if (!g_arena_owned) {
+        error_reason("The snapshot address is unavailable. Restart the frontend.");''', '''    if (!g_arena_owned) {
+#if defined(OBOR_IOS)
+        {
+            char why[160];
+            snprintf(why, sizeof(why), "iOS: cannot reserve %llu MB address space (errno %d). Close other apps and restart.",
+                     (unsigned long long)(OBOR_ARENA_MAX_SZ >> 20), anybor_ios_arena_err);
+            error_reason(why);
+        }
+#else
+        error_reason("The snapshot address is unavailable. Restart the frontend.");
+#endif''')
 patch(G, '''    boot.arena_reserved = g_arena_owned ? 1 : 0;''', '''    boot.arena_reserved = g_arena_owned ? 1 : 0;
 #if defined(OBOR_IOS)
     boot.arena_base_ios = anybor_ios_arena_va;
@@ -158,32 +171,16 @@ patch(G, '''#elif defined(__APPLE__)
     {
         static const unsigned long long candidates[] = {''', '''#elif defined(OBOR_IOS)
     {
-        /* Thử các mốc 8..60 GiB (căn 4 GiB, không MAP_FIXED => không đè vùng nào),
-         * không được thì xin dư 4 GiB ở chỗ bất kỳ rồi cắt cho thẳng hàng. */
-        const unsigned long long align = 0x100000000ULL;
-        unsigned long long found = 0;
-        for (unsigned long long hint = 0x200000000ULL; hint <= 0xF00000000ULL && !found; hint += align) {
-            void *p = mmap((void *)hint, OBOR_ARENA_MAX_SZ, PROT_NONE,
-                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-            if (p == MAP_FAILED) continue;
-            if (((unsigned long long)(uintptr_t)p & (align - 1)) == 0) found = (uintptr_t)p;
-            else munmap(p, OBOR_ARENA_MAX_SZ);
-        }
-        if (!found) {
-            size_t span = (size_t)OBOR_ARENA_MAX_SZ + (size_t)align;
-            char *p = (char *)mmap(NULL, span, PROT_NONE,
-                                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-            if (p != (char *)MAP_FAILED) {
-                unsigned long long a = ((unsigned long long)(uintptr_t)p + align - 1) & ~(align - 1);
-                char *start = (char *)(uintptr_t)a, *tail = start + OBOR_ARENA_MAX_SZ, *end = p + span;
-                if (start > p) munmap(p, (size_t)(start - p));
-                if (end > tail) munmap(tail, (size_t)(end - tail));
-                found = a;
-            }
-        }
-        anybor_ios_arena_va = found;
-        g_arena_owned = found != 0;
-        fprintf(stderr, "[OpenBOR] iOS arena 0x%llx\\n", found);
+        /* iPhone: xin 1,5 GB địa chỉ (chưa dùng RAM) ở CHỖ BẤT KỲ. Bản đầu đòi căn 4 GiB (thử mốc 8..60 GiB,
+         * rồi xin dư 5,5 GB) => trên máy thật hỏng hết ("snapshot address is unavailable"). Căn 4 GiB chỉ để
+         * engine 3741 lấy 32 bit thấp của địa chỉ animation làm mã số — vùng < 4 GiB nên 32 bit thấp vẫn
+         * không trùng nhau trong một lần chạy. */
+        void *p = mmap(NULL, OBOR_ARENA_MAX_SZ, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        anybor_ios_arena_err = p == MAP_FAILED ? errno : 0;
+        if (p == MAP_FAILED) p = NULL;
+        anybor_ios_arena_va = (unsigned long long)(uintptr_t)p;
+        g_arena_owned = p != NULL;
+        fprintf(stderr, "[OpenBOR] iOS arena %p errno %d\\n", p, anybor_ios_arena_err);
     }
 #elif defined(__APPLE__)
     {
