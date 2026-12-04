@@ -15,6 +15,14 @@ if [ ! -f "$ROOT/deps/anybor_libretro.framework/anybor_libretro" ]; then
 fi
 rm -rf "$APP/Frameworks/anybor_libretro.framework"
 [ -f "$ROOT/deps/anybor_libretro.framework/anybor_libretro" ] && cp -R "$ROOT/deps/anybor_libretro.framework" "$APP/Frameworks/"
+# lõi NES (fceumm) + SNES (snes9x) + PS1 (pcsx_rearmed): dựng ở đây như OpenBOR; hỏng lõi nào thì .ipa chỉ thiếu lõi đó
+for C in fceumm snes9x pcsx_rearmed; do
+    if [ ! -f "$ROOT/deps/${C}_libretro.framework/${C}_libretro" ]; then
+        bash "$ROOT/tools/build_console_ios.sh" $C || echo "::warning::Dựng lõi $C cho iOS bị lỗi — .ipa chưa có lõi này"
+    fi
+    rm -rf "$APP/Frameworks/${C}_libretro.framework"
+    [ -f "$ROOT/deps/${C}_libretro.framework/${C}_libretro" ] && cp -R "$ROOT/deps/${C}_libretro.framework" "$APP/Frameworks/"
+done
 rm -rf "$APP/cheats"; unzip -q "$ROOT/ios/cheats.zip" -d "$APP"   # cheat .ini đã làm sạch (giống bản PC)
 cp "$ROOT/ios/icons/"*.png "$APP/"
 rm -rf "$ROOT/dist"; mkdir -p "$ROOT/dist/Payload"

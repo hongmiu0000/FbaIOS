@@ -14,7 +14,7 @@ namespace fba {
 static const char* ALIAS_TAG = "//@alias:";
 // Bit RetroPad
 enum { RP_B = 0, RP_Y = 1, RP_SELECT = 2, RP_START = 3, RP_UP = 4, RP_DOWN = 5, RP_LEFT = 6, RP_RIGHT = 7,
-       RP_A = 8, RP_X = 9, RP_L = 10, RP_R = 11, RP_R3 = 15 };
+       RP_A = 8, RP_X = 9, RP_L = 10, RP_R = 11, RP_L2 = 12, RP_R2 = 13, RP_R3 = 15 };
 static const int DEFAULT_FIRE[6] = {RP_B, RP_A, RP_Y, RP_X, RP_R, RP_L};
 
 std::vector<CoreOpt> parseOptions(const std::string& s) {
@@ -267,6 +267,41 @@ std::string Game::loadPak(const Paths& p, const std::string& pak) {
     return "";
 }
 
+std::string Game::loadConsole(const Paths& p, int sys, const std::string& romPath, const std::string& set) {
+    const std::string& core = sys == 1 ? p.nesCore : sys == 2 ? p.snesCore : p.ps1Core;
+    const char* name = sys == 1 ? "NES (fceumm)" : sys == 2 ? "SNES (snes9x)" : "PS1 (PCSX ReARMed)";
+    if (core.empty() || !fileExists(core))
+        return std::string("Bản cài này chưa có lõi ") + name + ". Hãy cập nhật bản .ipa mới.";
+    if (!fileExists(romPath)) return "Không tìm thấy file " + romPath;
+    set_ = set;
+    fingerprint_.clear();
+    auto& e = Engine::get();
+    // giống Android chơi một mình: NES bật nút bắn liên tục (TB / TA) + ép xung CPU, SNES ép xung CPU để bớt khựng
+    // PS1: mặc định lõi (BIOS thật nếu có scph*.bin trong system/, không thì BIOS giả lập)
+    std::string ov = sys == 1 ? "fceumm_turbo_enable=Both\nfceumm_overclocking=2x-Postrender\n"
+                   : sys == 2 ? "snes9x_overclock_cycles=compatible\n" : "";
+    std::string err = e.load(core, p.system, p.saves, romPath, ov);
+    writeFile(joinPath(p.saves, set_ + (sys == 1 ? ".nes.load.log" : sys == 2 ? ".snes.load.log" : ".ps1.load.log")), e.logText() + "\n" + err);
+    if (!err.empty()) return err;
+    loaded_ = true;
+    pak_ = false;
+    sys_ = sys;
+    if (sys == 1) {   // NES: B A + bắn liên tục (lõi fceumm: Y = TB, X = TA) — như Systems.consoleButtons Android
+        fireIds_ = {RP_B, RP_A, RP_Y, RP_X};
+        fireNames_ = {"B", "A", "TB", "TA"};
+    } else if (sys == 2) {   // SNES: 2 hàng  Y X L / B A R
+        fireIds_ = {RP_Y, RP_X, RP_L, RP_B, RP_A, RP_R};
+        fireNames_ = {"Y", "X", "L", "B", "A", "R"};
+    } else {                 // PS1: △ ○ ✕ □ L1 R1 L2 R2 (RetroPad X A B Y L R L2 R2) — như Systems.consoleButtons Android
+        fireIds_ = {RP_X, RP_A, RP_B, RP_Y, RP_L, RP_R, RP_L2, RP_R2};
+        fireNames_ = {"Tam giác", "Tròn", "X", "Vuông", "L1", "R1", "L2", "R2"};
+    }
+    players_ = 1;
+    e.setPaused(false);
+    e.start();
+    return "";
+}
+
 void Game::stop() {
     if (!loaded_) return;
     auto& e = Engine::get();
@@ -275,6 +310,7 @@ void Game::stop() {
     if (!runDir_.empty()) { removeTree(runDir_); runDir_.clear(); }   // xoá thư mục chạy tạm
     loaded_ = false;
     pak_ = false;
+    sys_ = 0;
     netActive_ = false;
     netSlot_ = -1;
     hostOpts_.clear();
@@ -316,6 +352,7 @@ uint32_t Game::toRetro(uint32_t l) const {
     if (l & (1u << B_COIN)) m |= 1u << RP_SELECT;
     if (l & (1u << B_START)) m |= 1u << RP_START;
     for (int i = 0; i < 6; ++i) if (l & (1u << (B_A + i))) m |= 1u << (i < (int)fireIds_.size() ? fireIds_[i] : DEFAULT_FIRE[i]);
+    for (int i = 6; i < 8 && i < (int)fireIds_.size(); ++i) if (l & (1u << (B_A + i))) m |= 1u << fireIds_[i];   // PS1 L2 / R2 (B_G, B_H)
     return m;
 }
 

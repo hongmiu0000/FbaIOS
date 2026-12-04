@@ -15,8 +15,13 @@ public:
     enum Id { STICK, FIRE_A, FIRE_B, FIRE_C, FIRE_D, FIRE_E, FIRE_F, COIN, START, MENU, PLAYER, TURBO,
               COMBO_0, COMBO_1, COMBO_2, COMBO_3, COMBO_4,                  // phím gộp (giống Android: ô trống thì không có nút)
               MACRO_0, MACRO_1, MACRO_2, MACRO_3, MACRO_4, MACRO_5,         // nút chạy macro
+              FIRE_G, FIRE_H,                                                // nút bắn 7, 8 (PS1 L2 / R2) — thêm cuối để bố cục đã lưu không lệch
               COUNT };
     static bool isPill(int id) { return id >= COIN && id <= TURBO; }
+    static bool isMacro(int id) { return id >= MACRO_0 && id < MACRO_0 + 6; }
+    /** Id => số thứ tự nút bắn 0..7, không phải nút bắn => -1. */
+    static int fireIndex(int id) { return id >= FIRE_A && id <= FIRE_F ? id - FIRE_A : id == FIRE_G ? 6 : id == FIRE_H ? 7 : -1; }
+    static Id fireId(int i) { return i < 6 ? (Id)(FIRE_A + i) : i == 6 ? FIRE_G : FIRE_H; }
     static constexpr int COMBOS = 5, MACROS = 6;
 
     /** Nạp skin: thư mục skin chọn (Documents/skins/<tên>) rồi skin đi kèm (data/skins/<tên>), thiếu ảnh lấy data/skins/default. */
@@ -38,6 +43,10 @@ public:
     void setOnline(bool on) { online_ = on; }
     /** Ảnh riêng cho nút bắn (OpenBOR: BUTTON_OB_1..4); rỗng = BUTTON_A..F. */
     void setFireImages(const std::vector<std::string>& names) { fireImg_ = names; }
+    /** Chữ cho nút bắn khi skin không có ảnh ở setFireImages (NES TB / TA, SNES X / Y / L / R) => BUTTON_BLANK + chữ. */
+    void setFireLabels(const std::vector<std::string>& labels) { fireLbl_ = labels; }
+    /** Máy nhà (NES / SNES): nút Xu dùng ảnh BUTTON_SELECT nếu skin có. */
+    void setCoinSelect(bool on) { coinSelect_ = on; }
     /** Phím gộp (bit nút logic, 0 = ô trống) + tên macro. Đổi thì gọi layout lại. */
     void setExtras(const std::vector<uint32_t>& combos, const std::vector<std::string>& macros) { combos_ = combos; macros_ = macros; }
     /** Chữ cần ghi lên nút (phím gộp không có ảnh riêng, macro) — toạ độ điểm ảnh thật. */
@@ -75,7 +84,9 @@ private:
     std::vector<Ctrl> ctrls_;
     int w_ = 0, h_ = 0, fire_ = 4;
     bool showFire_ = true, online_ = false;
-    std::vector<std::string> fireImg_;
+    std::vector<std::string> fireImg_, fireLbl_;
+    bool coinSelect_ = false;
+    std::string fireImage(int fi, bool* blank) const;
     std::vector<uint32_t> combos_;
     std::vector<std::string> macros_;
     std::string comboImage(uint32_t m) const;

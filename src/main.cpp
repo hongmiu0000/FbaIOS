@@ -154,6 +154,9 @@ static SavePatch g_savPatch;          // bản vá full nhân vật OpenBOR
 /** Khoá lưu vị trí phím ảo: OpenBOR riêng, game khác theo số nút bắn. */
 static std::string padLayoutKey() {
     int fire = A.game.fireCount() > 0 ? A.game.fireCount() : 4;
+    if (A.game.consoleSys() == SYS_NES) return "pad_layout_nes";
+    if (A.game.consoleSys() == SYS_SNES) return "pad_layout_snes";
+    if (A.game.consoleSys() == SYS_PS1) return "pad_layout_ps1";
     return A.game.pak() ? std::string("pad_layout_ob") : "pad_layout_f" + std::to_string(std::min(6, fire));
 }
 static bool g_padDirty = true;          // cần sắp xếp lại phím (vào game / xoay / đổi cỡ)
@@ -323,6 +326,9 @@ static uint32_t readInput() {
         if (btn(SDL_CONTROLLER_BUTTON_Y)) m |= 1u << B_D;
         if (btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) m |= 1u << B_E;
         if (btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) m |= 1u << B_F;
+        // cò L2 / R2 (chỉ game PS1 dùng: bit B_G / B_H, game khác bỏ qua)
+        if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000) m |= 1u << B_G;
+        if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000) m |= 1u << B_H;
     }
     return m;
 }
@@ -432,9 +438,35 @@ static std::string prepareHostDat(const std::string& set, const std::string& dat
     return "";
 }
 
+/** Tên nhật ký nạp game (saves/<game>.<loại>.load.log). */
+static std::string loadLogName(const RomEntry& r) {
+    return r.set + (r.pak ? ".pak.load.log" : r.sys == SYS_NES ? ".nes.load.log" : r.sys == SYS_SNES ? ".snes.load.log"
+                    : r.sys == SYS_PS1 ? ".ps1.load.log" : ".zip.load.log");
+}
+
+#ifdef FBA_IOS
+/** ROM NES / SNES: file rời dùng thẳng; nằm trong zip => giải nén vào Documents/cache/console/<game>.<đuôi> (giữ lại cho lần sau). */
+static std::string consoleRomPath(const RomEntry& r, std::string& err) {
+    if (r.inner.empty()) return r.file;
+    std::string ext = r.inner.substr(r.inner.find_last_of('.'));
+    std::string dir = joinPath(joinPath(A.base, "cache"), "console");
+    std::string out = joinPath(dir, r.set + lower(ext));
+    long long zt = fileMtime(r.file);
+    if (fileExists(out) && fileMtime(out) >= zt && fileSize(out) > 0) return out;
+    std::string inner = r.inner;
+    size_t sl = inner.find_last_of("/\\");
+    if (sl != std::string::npos) inner = inner.substr(sl + 1);
+    std::string data;
+    if (!zipReadEntry(r.file, inner, data, 64u << 20) || data.empty()) { err = "Không giải nén được " + r.inner + " trong " + baseName(r.file); return ""; }
+    makeDirs(dir);
+    if (!writeFile(out, data)) { err = "Không ghi được " + out; return ""; }
+    return out;
+}
+#endif
+
 static void playOffline(const RomEntry& r) {
 #ifdef FBA_IOS
-    const std::string logPath = joinPath(A.paths.saves, r.set + (r.pak ? ".pak.load.log" : ".zip.load.log"));
+    const std::string logPath = joinPath(A.paths.saves, loadLogName(r));
     writeFile(logPath, "Đang chuẩn bị " + baseName(r.file) + "…\n");
     auto loadError = [&](const std::string& error) {
         writeFile(logPath, readFile(logPath) + "\n" + error);
@@ -449,6 +481,17 @@ static void playOffline(const RomEntry& r) {
         enterGame();
         return;
     }
+#ifdef FBA_IOS
+    if (r.sys != SYS_ARCADE) {   // NES (fceumm) / SNES (snes9x)
+        std::string err;
+        std::string rom = consoleRomPath(r, err);
+        if (rom.empty()) { loadError(err); return; }
+        err = A.game.loadConsole(A.paths, r.sys, rom, r.set);
+        if (!err.empty()) { loadError(err); return; }
+        enterGame();
+        return;
+    }
+#endif
     std::string dat = localDat(r.set);
     if (!A.db.has(r.set) && dat.empty() && !g_datErr.empty()) { loadError(g_datErr); return; }
     auto miss = missingZips(A.db, A.paths.romDir, r.set);
@@ -778,7 +821,8 @@ static void gameIcon(ImDrawList* dl, ImVec2 p, float s, const RomEntry& rom) {
             g_gameIconTextures.emplace(image->second, ic);
         } else ic = cached->second;
     }
-    if (!ic) ic = ui::icon(rom.pak ? "ui/openbor_icon.png" : "ui/arcade_joystick.png");
+    if (!ic) ic = ui::icon(rom.pak ? "ui/openbor_icon.png" : rom.sys == SYS_PS1 ? "ui/ps1_icon.png"
+                           : rom.sys != SYS_ARCADE ? "ui/console_icon.png" : "ui/arcade_joystick.png");
 #else
     ic = ui::icon("ui/default_icon.png");
 #endif
@@ -792,7 +836,7 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
     std::vector<int> idx;
     for (size_t i = 0; i < A.roms.size(); ++i) {
         auto& r = A.roms[i];
-        if (r.pak && !strcmp(id, "create")) continue;   // OpenBOR chưa chơi online được
+        if (r.solo() && !strcmp(id, "create")) continue;   // OpenBOR / NES / SNES chưa chơi online được
         if (q.empty() || lower(r.title).find(q) != std::string::npos || lower(r.set).find(q) != std::string::npos) idx.push_back((int)i);
     }
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 6));
@@ -801,10 +845,10 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
     if (idx.empty()) {
         ImGui::Dummy(ImVec2(0, 20));
 #ifdef FBA_IOS
-        ui::subText(A.roms.empty() ? "Chưa có game. Chép file .zip / .pak vào Tệp → Trên iPhone → FBA Online → roms, rồi bấm làm mới."
+        ui::subText(A.roms.empty() ? "Chưa có game. Chép file .zip / .pak / .nes / .sfc / đĩa PS1 (.cue + .bin, .chd, .pbp) vào Tệp → Trên iPhone → FBA Online → roms, rồi bấm làm mới."
                                    : "Không có game nào khớp \"%s\".", A.search);
 #else
-        ui::subText(A.roms.empty() ? "Chưa có game. Vào Tệp → Chọn thư mục ROM… (thư mục chứa file .zip / game OpenBOR .pak), hoặc tải ROM từ Drive."
+        ui::subText(A.roms.empty() ? "Chưa có game. Vào Tệp → Chọn thư mục ROM… (thư mục chứa file .zip / game OpenBOR .pak / ROM NES, SNES / đĩa PS1), hoặc tải ROM từ Drive."
                                    : "Không có game nào khớp \"%s\".", A.search);
 #endif
     }
@@ -831,7 +875,8 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
             std::string filename = baseName(r.file);
             ImGui::RenderTextEllipsis(draw, ImVec2(tx, p.y + 10), ImVec2(end.x - 24, p.y + 32), end.x - 24, end.x - 24, filename.c_str(), nullptr, nullptr);
             ImGui::PushFont(ui::fontSmall());
-            std::string subtitle = r.pak ? "OpenBOR · Chơi một mình" : r.title;
+            std::string subtitle = r.pak ? "OpenBOR · Chơi một mình" : r.sys == SYS_NES ? "NES · Chơi một mình"
+                                 : r.sys == SYS_SNES ? "SNES · Chơi một mình" : r.sys == SYS_PS1 ? "PS1 · Chơi một mình" : r.title;
             ImGui::PushStyleColor(ImGuiCol_Text, ui::vcol(ui::SUB));
             ImGui::RenderTextEllipsis(draw, ImVec2(tx, p.y + 36), ImVec2(end.x - 24, end.y - 4), end.x - 24, end.x - 24, subtitle.c_str(), nullptr, nullptr);
             ImGui::PopStyleColor();
@@ -993,7 +1038,7 @@ static void uiDriverPicker() {
 static void gameLogButton(const RomEntry& r) {
     static std::string log;
     if (ui::soft("Xem log", ImVec2(ImGui::GetContentRegionAvail().x, 38))) {
-        log = readFile(joinPath(A.paths.saves, r.set + (r.pak ? ".pak.load.log" : ".zip.load.log")));
+        log = readFile(joinPath(A.paths.saves, loadLogName(r)));
         ImGui::OpenPopup("Nhật ký nạp game");
     }
     ImVec2 view = ImGui::GetIO().DisplaySize;
@@ -1072,6 +1117,48 @@ static void uiPakInfo(const RomEntry& r) {
     if (ui::soft("Đóng", ImVec2(bw, 42))) { ImGui::CloseCurrentPopup(); checked.clear(); }
     ImGui::EndPopup();
 }
+
+/** Thẻ thông tin game NES / SNES: chơi ngay (một mình), nhật ký nạp. */
+static void uiConsoleInfo(const RomEntry& r) {
+    const bool nes = r.sys == SYS_NES;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    gameIcon(dl, ImGui::GetCursorScreenPos(), 64, r);
+    ImGui::Dummy(ImVec2(64, 64));
+    ImGui::SameLine(0, 14);
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(ImGui::GetWindowContentRegionMax().x);
+    ImGui::PushFont(ui::fontBig()); ImGui::TextWrapped("%s", baseName(r.file).c_str()); ImGui::PopFont();
+    if (!r.inner.empty()) ui::subText("Trong zip: %s", r.inner.c_str());
+    const bool ps1 = r.sys == SYS_PS1;
+    ui::subText(nes ? "NES / Famicom · Offline" : ps1 ? "PlayStation 1 · Offline" : "SNES / Super Famicom · Offline");
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushTextWrapPos(ImGui::GetWindowContentRegionMax().x);
+    if (ps1) {
+        bool bios = false;
+        for (auto& n : listDir(A.paths.system)) if (startsWith(lower(n), "scph") && endsWithI(n, ".bin")) bios = true;
+        ui::subText("Lõi PCSX ReARMed (giống app Android), chơi một mình. Phím: Tam giác, Tròn, X, Vuông + L1 R1 L2 R2, Xu = Select.\n"
+                    "Thẻ nhớ lưu ở saves/<tên game>.srm. Đĩa .cue cần các file .bin đi kèm cùng thư mục; nhiều đĩa dùng .m3u.");
+        if (bios) ui::subText("BIOS: đã có BIOS thật trong thư mục system.");
+        else ui::subText("BIOS: dùng BIOS giả lập. Game nào không chạy thì chép BIOS thật (scph*.bin) vào Tệp → FBA Online → system.");
+    } else
+    ui::subText(nes ? "Lõi fceumm (giống app Android), chơi một mình. Phím: B / A + TB / TA (bắn liên tục), Xu = Select."
+                    : "Lõi snes9x (giống app Android), chơi một mình. Phím: Y X L / B A R, Xu = Select.");
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 8));
+    float bw = ImGui::GetContentRegionAvail().x;
+    if (ui::orange("▶  Chơi ngay", ImVec2(bw, 42))) {
+        ImGui::CloseCurrentPopup();
+        RomEntry x = r;
+        ImGui::EndPopup();
+        playOffline(x);
+        return;
+    }
+    gameLogButton(r);
+    if (ui::soft("Đóng", ImVec2(bw, 42))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
 #endif
 
 static void uiGameInfo() {
@@ -1087,6 +1174,7 @@ static void uiGameInfo() {
     auto& r = g_info;
 #ifdef FBA_IOS
     if (r.pak) { uiPakInfo(r); return; }
+    if (r.sys != SYS_ARCADE) { uiConsoleInfo(r); return; }
 #endif
     const GameMeta* m = A.db.get(r.set);
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -2492,6 +2580,9 @@ int main(int, char**) {
 #endif
 #if defined(FBA_IOS)
     A.paths.openborCore = joinPath(joinPath(joinPath(exeDir(), "Frameworks"), "anybor_libretro.framework"), "anybor_libretro");
+    A.paths.nesCore = joinPath(joinPath(joinPath(exeDir(), "Frameworks"), "fceumm_libretro.framework"), "fceumm_libretro");
+    A.paths.snesCore = joinPath(joinPath(joinPath(exeDir(), "Frameworks"), "snes9x_libretro.framework"), "snes9x_libretro");
+    A.paths.ps1Core = joinPath(joinPath(joinPath(exeDir(), "Frameworks"), "pcsx_rearmed_libretro.framework"), "pcsx_rearmed_libretro");
 #endif
     A.paths.system = joinPath(A.base, "system");
     A.paths.saves = joinPath(A.base, "saves");
@@ -2918,8 +3009,22 @@ int main(int, char**) {
             if (g_padDirty || pw != lastW || ph != lastH || A.game.fireCount() != lastFire) {
                 int fire = A.game.fireCount() > 0 ? A.game.fireCount() : 4;
                 if (!g_pad.editing()) g_pad.load(A.cfg.get(padLayoutKey()));   // vị trí đã chỉnh (theo số nút bắn / OpenBOR)
-                g_pad.setFireImages(A.game.pak() ? std::vector<std::string>{"BUTTON_OB_1", "BUTTON_OB_2", "BUTTON_OB_3", "BUTTON_OB_4"}
-                                                 : std::vector<std::string>{});
+                if (A.game.consoleSys() == SYS_NES) {
+                    g_pad.setFireImages({"BUTTON_B", "BUTTON_A", "BUTTON_TB", "BUTTON_TA"});
+                    g_pad.setFireLabels({"B", "A", "TB", "TA"});
+                } else if (A.game.consoleSys() == SYS_SNES) {
+                    g_pad.setFireImages({"BUTTON_Y", "BUTTON_X", "BUTTON_L1", "BUTTON_B", "BUTTON_A", "BUTTON_R1"});
+                    g_pad.setFireLabels({"Y", "X", "L", "B", "A", "R"});
+                } else if (A.game.consoleSys() == SYS_PS1) {
+                    g_pad.setFireImages({"BUTTON_TRIANGLE", "BUTTON_CIRCLE", "BUTTON_CROSS", "BUTTON_SQUARE",
+                                         "BUTTON_L1", "BUTTON_R1", "BUTTON_L2", "BUTTON_R2"});
+                    g_pad.setFireLabels({"/\\", "O", "X", "[]", "L1", "R1", "L2", "R2"});
+                } else {
+                    g_pad.setFireImages(A.game.pak() ? std::vector<std::string>{"BUTTON_OB_1", "BUTTON_OB_2", "BUTTON_OB_3", "BUTTON_OB_4"}
+                                                     : std::vector<std::string>{});
+                    g_pad.setFireLabels({});
+                }
+                g_pad.setCoinSelect(A.game.consoleSys() != SYS_ARCADE);
                 g_pad.layout(pw, ph, fire, g_padSize);
                 lastW = pw; lastH = ph; lastFire = A.game.fireCount(); g_padDirty = false;
             }
