@@ -267,7 +267,7 @@ std::string Game::loadPak(const Paths& p, const std::string& pak, const std::str
     return "";
 }
 
-std::string Game::loadConsole(const Paths& p, int sys, const std::string& romPath, const std::string& set) {
+std::string Game::loadConsole(const Paths& p, int sys, const std::string& romPath, const std::string& set, const std::string& extraOpts) {
     const std::string& core = sys == 1 ? p.nesCore : sys == 2 ? p.snesCore : p.ps1Core;
     const char* name = sys == 1 ? "NES (fceumm)" : sys == 2 ? "SNES (snes9x)" : "PS1 (PCSX ReARMed)";
     if (core.empty() || !fileExists(core))
@@ -280,6 +280,7 @@ std::string Game::loadConsole(const Paths& p, int sys, const std::string& romPat
     // PS1: mặc định lõi (BIOS thật nếu có scph*.bin trong system/, không thì BIOS giả lập)
     std::string ov = sys == 1 ? "fceumm_turbo_enable=Both\nfceumm_overclocking=2x-Postrender\n"
                    : sys == 2 ? "snes9x_overclock_cycles=compatible\n" : "";
+    ov += extraOpts;   // tuỳ chọn người chơi đã lưu (PS1) — dòng sau ghi đè dòng trước
     std::string err = e.load(core, p.system, p.saves, romPath, ov);
     writeFile(joinPath(p.saves, set_ + (sys == 1 ? ".nes.load.log" : sys == 2 ? ".snes.load.log" : ".ps1.load.log")), e.logText() + "\n" + err);
     if (!err.empty()) return err;

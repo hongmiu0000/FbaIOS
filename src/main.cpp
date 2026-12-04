@@ -550,7 +550,9 @@ static void playOffline(const RomEntry& r) {
         std::string err;
         std::string rom = consoleRomPath(r, err);
         if (rom.empty()) { loadError(err); return; }
-        err = A.game.loadConsole(A.paths, r.sys, rom, r.set);
+        std::string ov = r.sys == SYS_PS1 ? A.cfg.get("psopt_" + r.set) : "";   // tuỳ chọn PS1 đã lưu riêng game
+        for (auto& ch : ov) if (ch == ';') ch = '\n';
+        err = A.game.loadConsole(A.paths, r.sys, rom, r.set, ov);
         if (!err.empty()) { loadError(err); return; }
         enterGame();
         return;
@@ -1968,6 +1970,21 @@ static void uiSettings() {
 }
 
 // ---- menu trong game
+/** Tiền tố tuỳ chọn lõi hiện ở ô DIP / "Tuỳ chọn": FBNeo = DIP, OpenBOR = anybor_*, PS1 = pcsx_rearmed_*. */
+static const char* coreOptPrefix() {
+#ifdef FBA_IOS
+    if (A.game.consoleSys() == SYS_PS1) return "pcsx_rearmed_";
+#endif
+    return A.game.pak() ? "anybor_" : "fbneo-dipswitch-";
+}
+/** Khoá fbapc.ini nhớ tuỳ chọn lõi riêng từng game (OpenBOR / PS1), "" = không nhớ (DIP FBNeo đi theo lõi như cũ). */
+static std::string coreOptKey(const std::string& set) {
+#ifdef FBA_IOS
+    if (A.game.consoleSys() == SYS_PS1) return "psopt_" + set;
+#endif
+    return A.game.pak() ? "obopt_" + set : "";
+}
+
 static void optionList(const char* prefix, bool cheat) {
     bool online = A.game.netActive();
     bool host = !online || A.game.netSlot() == 0;
@@ -2010,8 +2027,8 @@ static void optionList(const char* prefix, bool cheat) {
             if (ImGui::BeginCombo("##v", o.labelOf(o.current).c_str())) {
                 for (auto& v : o.values) if (ImGui::Selectable(v.second.c_str(), v.first == o.current)) {
                     A.game.setGameOption(o.key, v.first);
-                    if (A.game.pak()) {   // OpenBOR: nhớ riêng từng game (lần mở sau nạp lõi với tuỳ chọn này, như Android)
-                        std::string k = "obopt_" + A.game.set(), out;
+                    if (!cheat && !coreOptKey(A.game.set()).empty()) {   // OpenBOR / PS1: nhớ riêng từng game (lần mở sau nạp lõi với tuỳ chọn này)
+                        std::string k = coreOptKey(A.game.set()), out;
                         for (auto& kv : split(A.cfg.get(k), ';')) {
                             auto eq = kv.find('=');
                             if (eq != std::string::npos && kv.substr(0, eq) != o.key) out += kv + ";";
@@ -2030,10 +2047,12 @@ static void optionList(const char* prefix, bool cheat) {
         ui::endCard();
         ImGui::PopID();
     }
-    if (!shown) ui::subText(cheat ? "Game này chưa có cheat (để file <tên game>.ini trong thư mục cheats cạnh ROM)." : A.game.pak() ? "Lõi không có tuỳ chọn." : "Game này không có DIP.");
-    if (shown && A.game.pak() && !cheat) {   // OpenBOR: đổi engine / tuỳ chọn => khởi động lại lõi ngay
+    const bool coreOpts = !cheat && !coreOptKey(A.game.set()).empty();
+    if (!shown) ui::subText(cheat ? "Game này chưa có cheat (để file <tên game>.ini trong thư mục cheats cạnh ROM)." : coreOpts ? "Lõi không có tuỳ chọn." : "Game này không có DIP.");
+    if (shown && coreOpts) {   // OpenBOR / PS1: đổi tuỳ chọn => khởi động lại lõi ngay
         ImGui::PushTextWrapPos();
-        ui::subText("Tuỳ chọn được nhớ riêng cho game này. Đổi engine xong bấm nút dưới để chạy lại game bằng engine mới (lưu trong game vẫn giữ).");
+        ui::subText(A.game.pak() ? "Tuỳ chọn được nhớ riêng cho game này. Đổi engine xong bấm nút dưới để chạy lại game bằng engine mới (lưu trong game vẫn giữ)."
+                                 : "Tuỳ chọn được nhớ riêng cho game này. Vài mục (BIOS…) cần chơi lại mới có tác dụng.");
         ImGui::PopTextWrapPos();
         if (ui::orange("Chơi lại để áp dụng", ImVec2(-1, 40))) { Engine::get().reset(); A.menuOpen = false; A.showDip = false; }
     }
@@ -2403,7 +2422,16 @@ static void uiGameOverlay(int W, int H, float top) {
 #ifdef FBA_IOS
     // "Gán phím" = ánh xạ phím bàn phím / tay cầm 4 người chơi (giống Android); phím gộp / macro là nút trên phím ảo
     for (auto& it : items) if (it.act == 9) it.name = "Ánh xạ phím";
-    if (A.game.pak()) for (auto& it : items) if (it.act == 5) it.name = "Tuỳ chọn";   // tuỳ chọn OpenBOR: chọn engine… (giống Android)
+    {   // giống GameMenuPanel Android: chỉ game arcade (FBNeo) có Cheat / DIP / Cài đặt máy;
+        // OpenBOR + PS1 giữ ô DIP thành "Tuỳ chọn" (tuỳ chọn lõi), NES / SNES bỏ cả 3
+        const bool pak = A.game.pak(), ps1 = A.game.consoleSys() == SYS_PS1;
+        const bool arcade = !pak && A.game.consoleSys() == SYS_ARCADE;
+        if (!arcade)
+            items.erase(std::remove_if(items.begin(), items.end(), [&](const It& it) {
+                return it.act == 4 || it.act == 6 || (it.act == 5 && !pak && !ps1);
+            }), items.end());
+        for (auto& it : items) if (it.act == 5 && (pak || ps1)) it.name = "Tuỳ chọn";   // OpenBOR: chọn engine…; PS1: BIOS, đọc đĩa…
+    }
     items.insert(items.end() - 1, It{"menu_icons/pad_edit.png", "Chỉnh phím ảo", 12, false, false});
 #endif
 #ifdef FBA_IOS
@@ -2462,16 +2490,47 @@ static void uiGameOverlay(int W, int H, float top) {
         for (int i = 0; i < 4; ++i) { ImGui::SameLine(0, 14); if (ImGui::RadioButton(kAspectNames[i], A.aspectMode == i)) setAspect(i); }
 #endif
     }
+#ifdef FBA_IOS
+    ImGui::End();
+    // iPhone (giống Android): Tuỳ chọn / DIP / Cheat / Phím gộp / Macro / Ánh xạ phím / Auto click mở thành cửa sổ riêng
+    // nảy lên giữa màn hình (không nhét dưới menu — xoay ngang bị che), bấm Xong là đóng
+    if (A.menuOpen && (A.showCombo || A.showMacro || A.showDip || A.showCheat || g_showKeys || g_showTurbo)) {
+        const bool coreOpt = A.game.pak() || A.game.consoleSys() == SYS_PS1;
+        const char* title = A.showDip ? (A.game.pak() ? "Tuỳ chọn OpenBOR" : coreOpt ? "Tuỳ chọn PS1" : "DIP switch")
+                          : A.showCheat ? "Cheat" : A.showCombo ? "Phím gộp" : A.showMacro ? "Macro" : g_showKeys ? "Ánh xạ phím" : "Auto click";
+        if (!ImGui::IsPopupOpen("##panelpop")) ImGui::OpenPopup("##panelpop");
+        float pw = std::min(640.f, W - 20.f), ph = (H - 20.f) * (portrait() ? 0.8f : 0.94f);
+        ImGui::SetNextWindowPos(ImVec2(W * .5f, H * .5f), ImGuiCond_Always, ImVec2(.5f, .5f));
+        fitWindowSize(ImVec2(pw, ph));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 14));
+        if (ImGui::BeginPopupModal("##panelpop", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+            ImGui::PopStyleVar();
+            auto close = [] { A.showDip = A.showCheat = A.showCombo = A.showMacro = g_showKeys = g_showTurbo = false; A.waitKey = -1; };
+            float cw = ImGui::GetContentRegionAvail().x;
+            ImGui::PushFont(ui::fontBig());
+            ImGui::AlignTextToFramePadding();
+            ui::textCol(ui::HEAD, "%s", title);
+            ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::BeginChild("##ppbody", ImVec2(0, ImGui::GetContentRegionAvail().y - 52), 0);
+            if (A.showCombo) uiCombo();
+            if (A.showMacro) uiMacro();
+            if (A.showDip || A.showCheat) optionList(A.showDip ? coreOptPrefix() : "fbneo-cheat-", A.showCheat);
+            if (g_showKeys) keysCards(ImGui::GetContentRegionAvail().x - 4);
+            if (g_showTurbo) uiTurboPanel();
+            ImGui::EndChild();
+            if (ui::orange("Xong", ImVec2(cw, 44))) close();
+            if (!(A.showCombo || A.showMacro || A.showDip || A.showCheat || g_showKeys || g_showTurbo) || !A.menuOpen) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        } else ImGui::PopStyleVar();
+    }
+#else
     if (A.menuOpen && (A.showCombo || A.showMacro || A.showDip || A.showCheat || g_showKeys || g_showTurbo)) {
         ImGui::Dummy(ImVec2(0, 4));
         ImGui::BeginChild("panel", ImVec2(0, std::min(470.f, (H - top) * 0.58f)), 0);
         if (A.showCombo) uiCombo();
         if (A.showMacro) uiMacro();
-        if (A.showDip || A.showCheat) optionList(A.showDip ? (A.game.pak() ? "anybor_" : "fbneo-dipswitch-") : "fbneo-cheat-", A.showCheat);
-#ifdef FBA_IOS
-        if (g_showKeys) keysCards(ImGui::GetContentRegionAvail().x - 4);
-        else
-#endif
+        if (A.showDip || A.showCheat) optionList(A.showDip ? coreOptPrefix() : "fbneo-cheat-", A.showCheat);
         if (g_showKeys) {
             float cw = (ImGui::GetContentRegionAvail().x - 16) / 2;
             ImGui::BeginGroup(); keysCards(cw); ImGui::EndGroup();
@@ -2482,6 +2541,7 @@ static void uiGameOverlay(int W, int H, float top) {
         ImGui::EndChild();
     }
     ImGui::End();
+#endif
 }
 
 // ---- thanh menu trên cùng (giống FBNeo)

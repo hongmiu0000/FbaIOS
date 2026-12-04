@@ -33,7 +33,7 @@ public:
     bool pak() const { return pak_; }
     /** Game NES (lõi fceumm) / SNES (lõi snes9x) / PS1 (PCSX ReARMed) — bản iOS, chơi một mình. sys = SYS_NES / SYS_SNES / SYS_PS1 (gamedb.h).
      *  romPath: file ROM (đã giải nén nếu nằm trong zip). set: tên hiển thị / tên ô lưu. */
-    std::string loadConsole(const Paths& p, int sys, const std::string& romPath, const std::string& set);
+    std::string loadConsole(const Paths& p, int sys, const std::string& romPath, const std::string& set, const std::string& extraOpts = "");
     /** 0 = arcade / OpenBOR, 1 = NES, 2 = SNES, 3 = PS1. */
     int consoleSys() const { return sys_; }
     /** Bản vá IPS chọn cho lần nạp tới (chỉ chơi một mình): thư mục chứa .dat/.ips + tên file .dat được chọn. */
