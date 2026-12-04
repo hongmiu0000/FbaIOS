@@ -243,14 +243,14 @@ std::string Game::load(const Paths& p, const std::string& set, const std::string
     return "";
 }
 
-std::string Game::loadPak(const Paths& p, const std::string& pak) {
+std::string Game::loadPak(const Paths& p, const std::string& pak, const std::string& overrides) {
     if (p.openborCore.empty() || !fileExists(p.openborCore))
         return "Bản cài này chưa có lõi OpenBOR (AnyBOR) nên chưa chơi được game .pak.";
     if (!fileExists(pak)) return "Không tìm thấy file " + pak;
     set_ = stemOf(pak);
     fingerprint_.clear();
     auto& e = Engine::get();
-    std::string err = e.load(p.openborCore, p.system, p.saves, pak, "");
+    std::string err = e.load(p.openborCore, p.system, p.saves, pak, overrides);   // tuỳ chọn OpenBOR đã lưu của game (anybor_engine…)
     writeFile(joinPath(p.saves, "openbor_log.txt"), e.logText());   // nhật ký nạp game (gửi khi cần sửa lỗi)
 #ifdef FBA_IOS
     writeFile(joinPath(p.saves, set_ + ".pak.load.log"), e.logText() + "\n" + err);

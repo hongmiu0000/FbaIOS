@@ -29,7 +29,7 @@ public:
     std::string load(const Paths& p, const std::string& set, const std::string& dat, const std::string& cheatIni, bool online, bool paused = false);
     void stop();
     /** Game OpenBOR (.pak, lõi AnyBOR — bản iOS): chơi một mình, 4 nút Đánh / Nhảy / Chiêu / Đòn 2 như Android. */
-    std::string loadPak(const Paths& p, const std::string& pakPath);
+    std::string loadPak(const Paths& p, const std::string& pakPath, const std::string& overrides = "");
     bool pak() const { return pak_; }
     /** Game NES (lõi fceumm) / SNES (lõi snes9x) / PS1 (PCSX ReARMed) — bản iOS, chơi một mình. sys = SYS_NES / SYS_SNES / SYS_PS1 (gamedb.h).
      *  romPath: file ROM (đã giải nén nếu nằm trong zip). set: tên hiển thị / tên ô lưu. */

@@ -537,8 +537,10 @@ static void playOffline(const RomEntry& r) {
 #else
     auto loadError = [](const std::string& error) { A.modalMsg = error; };
 #endif
-    if (r.pak) {   // OpenBOR: nạp thẳng file .pak bằng lõi AnyBOR
-        std::string err = A.game.loadPak(A.paths, r.file);
+    if (r.pak) {   // OpenBOR: nạp thẳng file .pak bằng lõi AnyBOR (+ tuỳ chọn OpenBOR đã lưu riêng game này)
+        std::string ov = A.cfg.get("obopt_" + r.set);
+        for (auto& ch : ov) if (ch == ';') ch = '\n';
+        std::string err = A.game.loadPak(A.paths, r.file, ov);
         if (!err.empty()) { loadError(err); return; }
         enterGame();
         return;
@@ -2008,6 +2010,16 @@ static void optionList(const char* prefix, bool cheat) {
             if (ImGui::BeginCombo("##v", o.labelOf(o.current).c_str())) {
                 for (auto& v : o.values) if (ImGui::Selectable(v.second.c_str(), v.first == o.current)) {
                     A.game.setGameOption(o.key, v.first);
+                    if (A.game.pak()) {   // OpenBOR: nhớ riêng từng game (lần mở sau nạp lõi với tuỳ chọn này, như Android)
+                        std::string k = "obopt_" + A.game.set(), out;
+                        for (auto& kv : split(A.cfg.get(k), ';')) {
+                            auto eq = kv.find('=');
+                            if (eq != std::string::npos && kv.substr(0, eq) != o.key) out += kv + ";";
+                        }
+                        out += o.key + "=" + v.first;
+                        A.cfg.set(k, out);
+                        A.cfg.save();
+                    }
                     if (!cheat) toast("Đã đổi — bấm \"Chơi lại\" để áp dụng");
                 }
                 ImGui::EndCombo();
@@ -2018,7 +2030,13 @@ static void optionList(const char* prefix, bool cheat) {
         ui::endCard();
         ImGui::PopID();
     }
-    if (!shown) ui::subText(cheat ? "Game này chưa có cheat (để file <tên game>.ini trong thư mục cheats cạnh ROM)." : "Game này không có DIP.");
+    if (!shown) ui::subText(cheat ? "Game này chưa có cheat (để file <tên game>.ini trong thư mục cheats cạnh ROM)." : A.game.pak() ? "Lõi không có tuỳ chọn." : "Game này không có DIP.");
+    if (shown && A.game.pak() && !cheat) {   // OpenBOR: đổi engine / tuỳ chọn => khởi động lại lõi ngay
+        ImGui::PushTextWrapPos();
+        ui::subText("Tuỳ chọn được nhớ riêng cho game này. Đổi engine xong bấm nút dưới để chạy lại game bằng engine mới (lưu trong game vẫn giữ).");
+        ImGui::PopTextWrapPos();
+        if (ui::orange("Chơi lại để áp dụng", ImVec2(-1, 40))) { Engine::get().reset(); A.menuOpen = false; A.showDip = false; }
+    }
     if (!host) ui::subText("Chỉ chủ phòng mới đổi được (áp dụng cho cả phòng).");
 }
 
@@ -2385,6 +2403,7 @@ static void uiGameOverlay(int W, int H, float top) {
 #ifdef FBA_IOS
     // "Gán phím" = ánh xạ phím bàn phím / tay cầm 4 người chơi (giống Android); phím gộp / macro là nút trên phím ảo
     for (auto& it : items) if (it.act == 9) it.name = "Ánh xạ phím";
+    if (A.game.pak()) for (auto& it : items) if (it.act == 5) it.name = "Tuỳ chọn";   // tuỳ chọn OpenBOR: chọn engine… (giống Android)
     items.insert(items.end() - 1, It{"menu_icons/pad_edit.png", "Chỉnh phím ảo", 12, false, false});
 #endif
 #ifdef FBA_IOS
@@ -2448,7 +2467,7 @@ static void uiGameOverlay(int W, int H, float top) {
         ImGui::BeginChild("panel", ImVec2(0, std::min(470.f, (H - top) * 0.58f)), 0);
         if (A.showCombo) uiCombo();
         if (A.showMacro) uiMacro();
-        if (A.showDip || A.showCheat) optionList(A.showDip ? "fbneo-dipswitch-" : "fbneo-cheat-", A.showCheat);
+        if (A.showDip || A.showCheat) optionList(A.showDip ? (A.game.pak() ? "anybor_" : "fbneo-dipswitch-") : "fbneo-cheat-", A.showCheat);
 #ifdef FBA_IOS
         if (g_showKeys) keysCards(ImGui::GetContentRegionAvail().x - 4);
         else
@@ -3193,6 +3212,7 @@ int main(int, char**) {
             static int fr = 0;
             const char* shot = getenv("FBA_SHOT");
             if (getenv("FBA_SIM_MENU") && fr == 300) A.menuOpen = true;
+            if (getenv("FBA_SIM_DIP") && fr == 300) openPanel(P_DIP);
             if (getenv("FBA_SIM_SLOTS") && fr == 280) { makeDirs(stateDir()); if (Engine::get().saveState(slotFile(3))) slotSaveThumb(3); }
             if (getenv("FBA_SIM_SLOTS") && fr == 300) openSlots(false);
             if (getenv("FBA_SIM_EDIT")) {   // thử chỉnh phím: bật chế độ chỉnh, kéo nút A sang trái
