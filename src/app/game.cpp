@@ -358,6 +358,16 @@ uint32_t Game::toRetro(uint32_t l) const {
 
 void Game::setInput(uint32_t logical) { if (loaded_) Engine::get().setInput(0, toRetro(logical)); }
 
+void Game::setInputs(const uint32_t logical[4]) {
+    if (!loaded_) return;
+    auto& e = Engine::get();
+    if (netActive_) {   // online: mọi phím / tay cầm điều khiển người chơi của máy này
+        e.setInput(0, toRetro(logical[0] | logical[1] | logical[2] | logical[3]));
+        return;
+    }
+    for (int p = 0; p < 4; ++p) e.setInput(p, toRetro(logical[p]));
+}
+
 bool Game::netStart(int fd, const GoInfo& go) {
     if (!loaded_) return false;
     if (!Engine::get().netStart(fd, go.slot, go.active, go.delay, go.needState, go.udpPort, go.token)) return false;

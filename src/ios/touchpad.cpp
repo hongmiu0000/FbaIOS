@@ -67,7 +67,8 @@ const TouchPad::Tex* TouchPad::img(const std::string& name) const {
 void TouchPad::layout(int w, int h, int fire, float k) {
     w_ = w; h_ = h; fire_ = std::max(1, std::min(8, fire));
     ctrls_.clear();
-    float u = std::min(w, h) / 360.f * std::max(0.6f, std::min(1.6f, k));   // 1 "dp" Android
+    const bool port = portTop_ > 0 && portTop_ < h * 0.8f;   // màn hình dọc: phím nhỏ hơn để cần gạt và cụm nút không chồng nhau
+    float u = std::min(w, h) / (port ? 460.f : 360.f) * std::max(0.6f, std::min(1.6f, k));   // 1 "dp" Android
     float side = w * 0.045f;                                                // chừa tai thỏ / góc bo màn hình
     float stickR = 70 * u;
     Ctrl st{STICK}; st.r = stickR; st.cx = side + 28 * u + stickR; st.cy = h - stickR - 40 * u;
@@ -106,6 +107,14 @@ void TouchPad::layout(int w, int h, int fire, float k) {
     // góc phải trên: PL (đổi vị trí online) + AUTO
     Ctrl p{PLAYER}; p.r = sr; p.cx = w - side - margin - sr * 1.6f; p.cy = margin + sr * 0.8f;
     Ctrl t{TURBO}; t.r = sr; t.cx = p.cx - sr * 3.2f - 12 * u; t.cy = p.cy;
+    if (port) {   // dọc (giống Android): một hàng ngay dưới hình game
+        float y = portTop_ + margin + sr * 0.8f;
+        for (Ctrl* q : {&s, &c, &m}) q->cy = y;
+        c.cx = s.cx + sr * 3.2f + 6 * u;
+        m.cx = c.cx + sr * 3.2f + 6 * u;
+        ctrls_[ctrls_.size() - 3] = s; ctrls_[ctrls_.size() - 2] = c; ctrls_[ctrls_.size() - 1] = m;
+        p.cy = t.cy = y;
+    }
     ctrls_.push_back(p); ctrls_.push_back(t);
     // phím gộp: hàng 4 nút phía trên cụm nút bắn, ô 5 xếp hàng thứ 2 (như PadView Android)
     {
@@ -116,7 +125,10 @@ void TouchPad::layout(int w, int h, int fire, float k) {
             Ctrl cb{(Id)(COMBO_0 + i)}; cb.r = cr;
             cb.cx = right - (k % 4) * cr * 2.4f;
             cb.cy = std::max(cr + 60 * u, (fire_ >= 5 ? bottom - gap * 2.1f : bottom - gap * 2.4f) - (k / 4) * cr * 2.4f);
-            if (fire_ >= 7) {   // PS1: phía trên đã có hàng nút vai => xếp bên trái hình thoi
+            if (port) {          // dọc: hàng ngay dưới hàng BẮT ĐẦU / MENU, canh phải
+                cb.cx = right + br - cr - (k % 5) * cr * 2.4f;
+                cb.cy = m.cy + sr * 0.8f + 14 * u + cr + (k / 5) * cr * 2.4f;
+            } else if (fire_ >= 7) {   // PS1: phía trên đã có hàng nút vai => xếp bên trái hình thoi
                 cb.cx = right - gap * 0.66f * 2 - br - cr - 14 * u - (k % 4) * cr * 2.4f;
                 cb.cy = bottom - (k / 4) * cr * 2.4f;
             }
@@ -126,10 +138,16 @@ void TouchPad::layout(int w, int h, int fire, float k) {
     // macro: một hàng phía trên cần gạt
     {
         float mr = 26 * u;
-        for (int i = 0; i < MACROS && i < (int)macros_.size(); ++i) {
+        // dọc: hàng dưới hàng MENU, canh trái; đụng phím gộp thì xuống hàng kế
+        float comboLeft = 1e9f, comboY = 0;
+        for (auto& q : ctrls_) if (q.id >= COMBO_0 && q.id < COMBO_0 + COMBOS) { comboLeft = std::min(comboLeft, q.cx - q.r); comboY = std::max(comboY, q.cy); }
+        int n = std::min(MACROS, (int)macros_.size());
+        float rowY = m.cy + sr * 0.8f + 14 * u + mr;
+        if (port && n && st.cx - stickR + mr + (n - 1) * mr * 2.3f + mr > comboLeft - 8 * u) rowY = comboY + 27 * u + 10 * u + mr;
+        for (int i = 0; i < n; ++i) {
             Ctrl mc{(Id)(MACRO_0 + i)}; mc.r = mr;
             mc.cx = st.cx - stickR + mr + i * mr * 2.3f;
-            mc.cy = std::max(m.cy + sr * 0.8f + 8 * u + mr, st.cy - stickR * 1.45f - mr);   // không đè nút MENU
+            mc.cy = port ? rowY : std::max(m.cy + sr * 0.8f + 8 * u + mr, st.cy - stickR * 1.45f - mr);   // không đè nút MENU
             ctrls_.push_back(mc);
         }
     }

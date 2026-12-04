@@ -52,7 +52,11 @@ std::wstring plat_widen(const std::string& s);   // core/plat.cpp
 #ifdef FBA_IOS
 #include "ios/touchpad.h"
 #include "ios/skinstore.h"
-namespace fba { void iosOpenUrl(const std::string& url); void iosKeepAwake(bool on); }
+namespace fba {
+void iosOpenUrl(const std::string& url); void iosKeepAwake(bool on);
+void iosSafeInsets(float& top, float& left, float& bottom, float& right);
+void iosSetOrientation(int mode);   // 0 tự xoay, 1 ngang, 2 dọc
+}
 #endif
 
 using namespace fba;
@@ -93,7 +97,7 @@ struct App {
     char chatBuf[300] = "";
     char search[64] = "";
     // phím
-    int keys[B_COUNT] = {};
+    int keys[4][B_COUNT] = {};   // phím người chơi 1..4 (giống Android KeyMapUi): mã < 1000 = phím bàn phím, 1000 + n = nút tay cầm n
     int comboKeys[COMBO_SLOTS] = {};
     int macroKeys[MACRO_MAX] = {};
     int waitKey = -1;            // 0..: nút thường, 100+i: phím gộp i, 200+i: phím macro i
@@ -146,6 +150,15 @@ struct App {
 };
 static App A;
 
+/** Đặt cỡ cửa sổ / hộp thoại kế tiếp, không vượt màn hình (iPhone dọc chỉ rộng ~430 điểm). */
+static void fitWindowSize(const ImVec2& sz, ImGuiCond cond = 0) {
+    ImVec2 v = ImGui::GetIO().DisplaySize, s = sz;
+    if (s.x > v.x - 16) s.x = v.x - 16;
+    if (s.y > v.y - 16) s.y = v.y - 16;
+    ImGui::SetNextWindowSize(s, cond);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(v.x - 16, v.y - 16));
+}
+
 #ifdef FBA_IOS
 // ---------------------------------------------------------------- iOS: phím ảo cảm ứng + màn hình ảo
 static TouchPad g_pad;
@@ -159,12 +172,33 @@ static std::string padLayoutKey() {
     if (A.game.consoleSys() == SYS_PS1) return "pad_layout_ps1";
     return A.game.pak() ? std::string("pad_layout_ob") : "pad_layout_f" + std::to_string(std::min(6, fire));
 }
+/** Bố cục phím ảo lưu riêng khi màn hình dọc. */
+static std::string padLayoutKeyFor(bool port) {
+    std::string k = padLayoutKey();
+    return port ? k + "_port" : k;
+}
 static bool g_padDirty = true;          // cần sắp xếp lại phím (vào game / xoay / đổi cỡ)
+/** Hướng màn hình khi chơi (giống Android Prefs.orientation): 0 tự xoay, 1 ngang (mặc định), 2 dọc. Ngoài game luôn dọc. */
+static int g_gameOrient = 1;
+static float g_topInset = 0;            // vùng tai thỏ phía trên khi dọc (điểm giao diện ảo)
+static float g_videoBottomPx = 0;       // đáy hình game (điểm ảnh thật) khi dọc — phím ảo xếp bên dưới
+static void applyOrientation() {
+    int mode = A.screen == App::PLAYING ? g_gameOrient : 2;
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, mode == 1 ? "LandscapeLeft LandscapeRight" : mode == 2 ? "Portrait" : "LandscapeLeft LandscapeRight Portrait");
+    iosSetOrientation(mode);
+}
 static float g_padAlpha = 0.75f, g_padSize = 1.0f;
 static bool g_padHideWithController = true;
 static std::string g_padSkin = "skin_fbaonline";
 static SDL_Renderer* g_ren = nullptr;
 static float g_uiScale = 1.f;           // điểm màn hình / điểm giao diện ảo (giao diện thiết kế cho cửa sổ ~1280 x 600)
+/** Màn hình đang dọc (giao diện 1 cột kiểu điện thoại). */
+static bool portrait() { ImVec2 v = ImGui::GetIO().DisplaySize; return v.y > v.x; }
+/** Ngang: màn hình ảo cao 560 điểm (như cửa sổ PC). Dọc: màn hình ảo rộng ~430 điểm (giao diện kiểu điện thoại). */
+static float uiScaleFor(int ww, int wh) {
+    if (wh > ww) return std::max(0.6f, std::min(1.25f, ww / 430.f));
+    return std::max(0.45f, std::min(1.25f, wh / 560.f));
+}
 static bool g_mouseSwallow = false;
 static ImVec4 g_editPanel(0, 0, 0, 0);   // vùng bảng chỉnh phím (toạ độ giao diện ảo): chạm vào đó không kéo nút bên dưới     // ngón tay đang bấm phím ảo => bỏ chuột giả lập của ngón đó
 /** Thư mục skin: Documents/skins/<tên> (tải về) -> skin đi kèm app -> skin mặc định. */
@@ -263,11 +297,24 @@ static const int DEFAULT_KEYS[B_COUNT] = {SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SD
                                           SDL_SCANCODE_1, SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_C, SDL_SCANCODE_V,
                                           SDL_SCANCODE_A, SDL_SCANCODE_S};
 
-static void loadKeys() {
-    for (int i = 0; i < B_COUNT; ++i) {
-        std::string v = A.cfg.get(std::string("key_") + std::to_string(i));
-        A.keys[i] = v.empty() ? DEFAULT_KEYS[i] : atoi(v.c_str());
+/** Mã phím trong ánh xạ: < 1000 = phím bàn phím (SDL scancode), 1000 + n = nút tay cầm n (SDL_GameControllerButton). */
+static const int PAD_CODE = 1000;
+/** Khoá cấu hình: người chơi 1 giữ tên cũ key_<i>, người chơi 2..4 = key_p<n>_<i>. */
+static std::string keyCfgName(int p, int i) { return p == 0 ? "key_" + std::to_string(i) : "key_p" + std::to_string(p + 1) + "_" + std::to_string(i); }
+static std::string keyName(int code) {
+    if (code >= PAD_CODE) {
+        const char* n = SDL_GameControllerGetStringForButton((SDL_GameControllerButton)(code - PAD_CODE));
+        return std::string("Tay cầm: ") + (n ? n : std::to_string(code - PAD_CODE).c_str());
     }
+    return code > 0 ? SDL_GetScancodeName((SDL_Scancode)code) : "";
+}
+
+static void loadKeys() {
+    for (int p = 0; p < 4; ++p)
+        for (int i = 0; i < B_COUNT; ++i) {
+            std::string v = A.cfg.get(keyCfgName(p, i));
+            A.keys[p][i] = v.empty() ? (p == 0 ? DEFAULT_KEYS[i] : 0) : atoi(v.c_str());
+        }
 }
 static const int DEFAULT_COMBO_KEYS[COMBO_SLOTS] = {SDL_SCANCODE_D, SDL_SCANCODE_F, SDL_SCANCODE_G, SDL_SCANCODE_H, SDL_SCANCODE_B};
 static const int DEFAULT_MACRO_KEYS[MACRO_MAX] = {SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_E, SDL_SCANCODE_R, SDL_SCANCODE_T, SDL_SCANCODE_Y};
@@ -280,7 +327,8 @@ static void loadExtraKeys() {
 }
 
 static void saveKeys() {
-    for (int i = 0; i < B_COUNT; ++i) A.cfg.set("key_" + std::to_string(i), std::to_string(A.keys[i]));
+    for (int p = 0; p < 4; ++p)
+        for (int i = 0; i < B_COUNT; ++i) A.cfg.set(keyCfgName(p, i), std::to_string(A.keys[p][i]));
     for (int i = 0; i < COMBO_SLOTS; ++i) A.cfg.set("combo_key_" + std::to_string(i), std::to_string(A.comboKeys[i]));
     for (int i = 0; i < MACRO_MAX; ++i) A.cfg.set("macro_key_" + std::to_string(i), std::to_string(A.macroKeys[i]));
     A.cfg.set("voice_key", std::to_string(A.voiceKey));
@@ -301,36 +349,48 @@ static void runMacro(int i) {
     Engine::get().runMacro(0, frames);
 }
 
-static uint32_t readInput() {
-    uint32_t m = 0;
+/** Phím 4 người chơi (giống Android GameActivity.updateInput): phím gán ở người chơi 2..4 luôn điều khiển người chơi đó;
+ *  phím của người chơi 1 + nút tay cầm thứ N => người chơi N; nút tay cầm chưa gán ở đâu dùng mặc định (A B X Y RB LB = A–F). */
+static void readInputs(uint32_t out[4]) {
+    for (int p = 0; p < 4; ++p) out[p] = 0;
     const Uint8* ks = SDL_GetKeyboardState(nullptr);
-    for (int i = 0; i < B_COUNT; ++i) if (A.keys[i] > 0 && A.keys[i] < SDL_NUM_SCANCODES && ks[A.keys[i]]) m |= 1u << i;
+    for (int p = 0; p < 4; ++p)
+        for (int i = 0; i < B_COUNT; ++i) {
+            int k = A.keys[p][i];
+            if (k > 0 && k < SDL_NUM_SCANCODES && ks[k]) out[p] |= 1u << i;
+        }
+    uint32_t& m = out[0];
     // phím gộp: bấm 1 phím = nhiều nút cùng lúc
     for (int i = 0; i < COMBO_SLOTS && i < (int)A.combos.size(); ++i)
         if (A.combos[i] && A.comboKeys[i] > 0 && A.comboKeys[i] < SDL_NUM_SCANCODES && ks[A.comboKeys[i]]) m |= A.combos[i];
 #ifdef FBA_IOS
     m |= g_pad.mask();
 #endif
-    for (auto* c : A.pads) {
-        auto btn = [&](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(c, b) != 0; };
+    static const uint32_t kDefault[SDL_CONTROLLER_BUTTON_MAX] = {
+        1u << B_A, 1u << B_B, 1u << B_C, 1u << B_D,               // A B X Y
+        1u << B_COIN, 0, 1u << B_START, 0, 0,                     // Back, Guide, Start, L3, R3
+        1u << B_F, 1u << B_E,                                     // LB, RB
+        1u << B_UP, 1u << B_DOWN, 1u << B_LEFT, 1u << B_RIGHT};    // D-pad
+    for (size_t j = 0; j < A.pads.size(); ++j) {
+        SDL_GameController* c = A.pads[j];
+        uint32_t& pm = out[std::min<size_t>(j, 3)];   // tay cầm thứ 1 = người chơi 1, thứ 2 = người chơi 2…
+        for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b) {
+            if (!SDL_GameControllerGetButton(c, (SDL_GameControllerButton)b)) continue;
+            bool mapped = false;
+            for (int p = 0; p < 4; ++p)
+                for (int i = 0; i < B_COUNT; ++i)
+                    if (A.keys[p][i] == PAD_CODE + b) { (p == 0 ? pm : out[p]) |= 1u << i; mapped = true; }
+            if (!mapped && b < (int)(sizeof kDefault / sizeof kDefault[0])) pm |= kDefault[b];
+        }
         int ax = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX), ay = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
-        if (btn(SDL_CONTROLLER_BUTTON_DPAD_UP) || ay < -16000) m |= 1u << B_UP;
-        if (btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN) || ay > 16000) m |= 1u << B_DOWN;
-        if (btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT) || ax < -16000) m |= 1u << B_LEFT;
-        if (btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || ax > 16000) m |= 1u << B_RIGHT;
-        if (btn(SDL_CONTROLLER_BUTTON_BACK)) m |= 1u << B_COIN;
-        if (btn(SDL_CONTROLLER_BUTTON_START)) m |= 1u << B_START;
-        if (btn(SDL_CONTROLLER_BUTTON_A)) m |= 1u << B_A;
-        if (btn(SDL_CONTROLLER_BUTTON_B)) m |= 1u << B_B;
-        if (btn(SDL_CONTROLLER_BUTTON_X)) m |= 1u << B_C;
-        if (btn(SDL_CONTROLLER_BUTTON_Y)) m |= 1u << B_D;
-        if (btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) m |= 1u << B_E;
-        if (btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) m |= 1u << B_F;
+        if (ay < -16000) pm |= 1u << B_UP;
+        if (ay > 16000) pm |= 1u << B_DOWN;
+        if (ax < -16000) pm |= 1u << B_LEFT;
+        if (ax > 16000) pm |= 1u << B_RIGHT;
         // cò L2 / R2 (chỉ game PS1 dùng: bit B_G / B_H, game khác bỏ qua)
-        if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000) m |= 1u << B_G;
-        if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000) m |= 1u << B_H;
+        if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000) pm |= 1u << B_G;
+        if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000) pm |= 1u << B_H;
     }
-    return m;
 }
 
 // ---------------------------------------------------------------- âm thanh
@@ -365,6 +425,7 @@ static void enterGame() {
     iosKeepAwake(true);
     g_pad.releaseAll();
     g_padDirty = true;
+    applyOrientation();
 #endif
 }
 
@@ -383,6 +444,7 @@ static void leaveGame() {
     iosKeepAwake(false);
     if (g_pad.editing()) g_pad.setEditing(false);
     g_pad.releaseAll();
+    applyOrientation();
 #endif
 }
 
@@ -671,9 +733,17 @@ static void drawGame(SDL_Renderer* r, int W, int H, int top) {
     if (dh > H) { dh = (float)H; dw = dh * aspect; }
     if (A.aspectMode == 3) { dw = (float)W; dh = (float)H; }   // full: căng kín
     SDL_FRect dst{(W - dw) / 2, top + (H - dh) / 2, dw, dh};
+#ifdef FBA_IOS
+    if (H > W) {   // iPhone dọc (giống Android): hình game sát trên (dưới tai thỏ), phím ảo ở phần dưới
+        float st = g_topInset * (float)W / std::max(1.f, ImGui::GetIO().DisplaySize.x);   // điểm ảo => điểm ảnh
+        if (A.aspectMode == 3) { dh = std::min(dh, H * 0.5f); dst.h = dh; }
+        dst.y = top + st;
+        g_videoBottomPx = dst.y + dh;
+    } else g_videoBottomPx = 0;
+#endif
     if (rot) {   // màn dọc: vẽ khung chưa xoay rồi quay
         float rw = dh, rh = dw;   // kích thước trước khi xoay
-        SDL_FRect d2{(W - rw) / 2, top + (H - rh) / 2, rw, rh};
+        SDL_FRect d2{(W - rw) / 2, dst.y + (dh - rh) / 2, rw, rh};
         SDL_RenderCopyExF(r, A.tex, nullptr, &d2, -90.0 * fi.rotation, nullptr, SDL_FLIP_NONE);
     } else SDL_RenderCopyF(r, A.tex, nullptr, &dst);
 }
@@ -992,9 +1062,9 @@ static std::vector<RomMatch::Candidate> g_drvList;
 static void uiDriverPicker() {
     if (g_drvOpen) { ImGui::OpenPopup("Chọn driver khác"); g_drvOpen = false; }
 #ifdef FBA_IOS
-    ImGui::SetNextWindowSize(ImVec2(std::min(620.f, ImGui::GetIO().DisplaySize.x - 20), std::min(560.f, ImGui::GetIO().DisplaySize.y - 24)));
+    fitWindowSize(ImVec2(std::min(620.f, ImGui::GetIO().DisplaySize.x - 20), std::min(560.f, ImGui::GetIO().DisplaySize.y - 24)));
 #else
-    ImGui::SetNextWindowSize(ImVec2(620, 560));
+    fitWindowSize(ImVec2(620, 560));
 #endif
     if (!ImGui::BeginPopupModal("Chọn driver khác", nullptr, ImGuiWindowFlags_NoResize)) return;
     if (g_drvLoading) {
@@ -1042,7 +1112,7 @@ static void gameLogButton(const RomEntry& r) {
         ImGui::OpenPopup("Nhật ký nạp game");
     }
     ImVec2 view = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowSize(ImVec2(std::min(500.f, view.x - 32), std::min(360.f, view.y - 60)));
+    fitWindowSize(ImVec2(std::min(500.f, view.x - 32), std::min(360.f, view.y - 60)));
     if (ImGui::BeginPopupModal("Nhật ký nạp game", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::TextWrapped("%s — nhật ký lần nạp gần nhất", baseName(r.file).c_str());
         ImGui::BeginChild("logText", ImVec2(0, -48), ImGuiChildFlags_Borders);
@@ -1165,10 +1235,10 @@ static void uiGameInfo() {
     if (g_infoOpen) { ImGui::OpenPopup("Thông tin game"); g_infoOpen = false; g_ipsSel.clear(); }
 #ifdef FBA_IOS
     ImVec2 view = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowSize(ImVec2(std::min(520.f, view.x - 20), 0));
+    fitWindowSize(ImVec2(std::min(520.f, view.x - 20), 0));
     ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(view.x - 20, view.y - 24));
 #else
-    ImGui::SetNextWindowSize(ImVec2(520, 0));
+    fitWindowSize(ImVec2(520, 0));
 #endif
     if (!ImGui::BeginPopupModal("Thông tin game", nullptr, ImGuiWindowFlags_NoResize)) return;
     auto& r = g_info;
@@ -1589,7 +1659,7 @@ static void uiOnline() {
         RoomInfo in = A.lobby.roomInfo(A.pendingCode);
         if (in.done && in.found && in.locked && !A.joinPass[0] && !ImGui::IsPopupOpen("Mật khẩu phòng")) ImGui::OpenPopup("Mật khẩu phòng");
     }
-    ImGui::SetNextWindowSize(ImVec2(380, 0));
+    fitWindowSize(ImVec2(380, 0));
     if (ImGui::BeginPopupModal("Mật khẩu phòng", nullptr, ImGuiWindowFlags_NoResize)) {
         ui::subText("Phòng này có mật khẩu. Hỏi chủ phòng để vào.");
         static char buf[64] = "";
@@ -1610,14 +1680,15 @@ static void uiOnline() {
 
 // ---- cài đặt
 static void keyButton(int id, int sc, float w = 160) {
-    if (id >= 900) {   // phím cố định (không đổi được)
+    if (id >= 900 && id < 1000) {   // phím cố định (không đổi được)
         ImGui::PushID(id);
         ui::pill(SDL_GetScancodeName((SDL_Scancode)sc), ui::SURFACE2, ui::SUB, ImVec2(w, 34));
         ImGui::PopID();
         return;
     }
     bool wait = A.waitKey == id;
-    std::string k = wait ? std::string("… bấm phím …") : (sc > 0 ? std::string(SDL_GetScancodeName((SDL_Scancode)sc)) : std::string("(chưa gán)"));
+    bool btn = id < 100 || id >= 1000;   // ô nút điều khiển: nhận cả nút tay cầm
+    std::string k = wait ? std::string(btn ? "… bấm phím / nút tay cầm …" : "… bấm phím …") : (sc > 0 ? keyName(sc) : std::string("(chưa gán)"));
     ImGui::PushID(id);
     if (wait ? ui::orange(k.c_str(), ImVec2(w, 34)) : ui::soft(k.c_str(), ImVec2(w, 34))) A.waitKey = id;
     ImGui::PopID();
@@ -1631,10 +1702,24 @@ static void keyRow(const char* name, int id, int sc) {
     keyButton(id, sc, ImGui::GetContentRegionAvail().x);
 }
 
+static int g_keyPlayer = 0;   // đang xem phím của người chơi nào (giống tab P1..P4 Android)
 static void keysCards(float colW) {
     ui::beginCard("k1", ImVec2(colW, 0));
-    ui::cardTitle(ui::icon("ui/s_control.png"), "Phím điều khiển", "Bấm ô rồi bấm phím muốn gán (Backspace = bỏ gán). Tay cầm Xbox/PS tự nhận: A B X Y RB LB = nút A–F, Back = bỏ xu, Start = bắt đầu.");
-    for (int i = 0; i < B_COUNT; ++i) keyRow(BTN_NAMES[i], i, A.keys[i]);
+    ui::cardTitle(ui::icon("ui/s_control.png"), "Ánh xạ phím (4 người chơi)",
+                  "Bấm ô rồi bấm phím hoặc nút tay cầm muốn gán (Backspace = bỏ gán). Tay cầm chưa gán tự nhận: A B X Y RB LB = nút A–F, Back = bỏ xu, Start = bắt đầu.");
+    float tw = (ImGui::GetContentRegionAvail().x - 3 * 8) / 4;
+    for (int p = 0; p < 4; ++p) {
+        if (p) ImGui::SameLine(0, 8);
+        std::string t = "P" + std::to_string(p + 1);
+        ImGui::PushID(p);
+        if (ui::chip(t.c_str(), g_keyPlayer == p, ImVec2(tw, 32))) { g_keyPlayer = p; A.waitKey = -1; }
+        ImGui::PopID();
+    }
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+    if (g_keyPlayer == 0) ui::subText("Người chơi 1: bàn phím. Tay cầm thứ 1 = P1, thứ 2 = P2, thứ 3 = P3, thứ 4 = P4 (nút tay cầm gán ở đây dùng cho mọi tay cầm).");
+    else ui::subText("Phím / nút tay cầm gán ở đây luôn điều khiển người chơi %d. Chơi online: mọi phím đều điều khiển người chơi của máy bạn.", g_keyPlayer + 1);
+    ImGui::PopTextWrapPos();
+    for (int i = 0; i < B_COUNT; ++i) keyRow(BTN_NAMES[i], g_keyPlayer == 0 ? i : 1000 + g_keyPlayer * 100 + i, A.keys[g_keyPlayer][i]);
     ui::endCard();
 }
 
@@ -1663,7 +1748,8 @@ static void extraKeysCard(float colW) {
 }
 
 static void resetKeys() {
-    for (int i = 0; i < B_COUNT; ++i) A.keys[i] = DEFAULT_KEYS[i];
+    for (int p = 0; p < 4; ++p)
+        for (int i = 0; i < B_COUNT; ++i) A.keys[p][i] = p == 0 ? DEFAULT_KEYS[i] : 0;
     for (int i = 0; i < COMBO_SLOTS; ++i) A.comboKeys[i] = DEFAULT_COMBO_KEYS[i];
     for (int i = 0; i < MACRO_MAX; ++i) A.macroKeys[i] = DEFAULT_MACRO_KEYS[i];
     A.voiceKey = SDL_SCANCODE_GRAVE; A.turboKey = SDL_SCANCODE_F3;
@@ -1677,7 +1763,8 @@ static void uiSettings() {
     ImGui::BeginChild("setscroll", ImVec2(0, 0));
     float gap = 16;
 #ifdef FBA_IOS
-    float colW = (ImGui::GetContentRegionAvail().x - gap - 8) / 2;   // không có cột phím bàn phím
+    const bool oneCol = portrait();   // iPhone dọc: 1 cột
+    float colW = oneCol ? ImGui::GetContentRegionAvail().x - 8 : (ImGui::GetContentRegionAvail().x - gap - 8) / 2;   // không có cột phím bàn phím
 #else
     float colW = (ImGui::GetContentRegionAvail().x - gap * 2 - 8) / 3;
 #endif
@@ -1748,7 +1835,7 @@ static void uiSettings() {
             else A.modalMsg = "Không tải được skin " + nm + ".\n" + er;
         }
     }
-    ImGui::SetNextWindowSize(ImVec2(640, 470));
+    fitWindowSize(ImVec2(640, 470));
     if (ImGui::BeginPopupModal("Skin máy chủ", nullptr, ImGuiWindowFlags_NoResize)) {
         std::string skinsDir = joinPath(A.base, "skins");
         auto list = g_skins.list();
@@ -1794,10 +1881,15 @@ static void uiSettings() {
         ImGui::EndPopup();
     }
     ui::endCard();
+    ImGui::Dummy(ImVec2(0, 6));
+    keysCards(colW);   // bàn phím / tay cầm Bluetooth: 4 người chơi (giống Android)
 #else
     keysCards(colW);
 #endif
     ImGui::EndGroup();
+#ifdef FBA_IOS
+    if (oneCol) ImGui::Dummy(ImVec2(0, gap * .5f)); else
+#endif
     ImGui::SameLine(0, gap);
 #ifndef FBA_IOS
     // cột 2: phím gộp + macro
@@ -2233,7 +2325,7 @@ static void uiGameOverlay(int W, int H, float top) {
     if (A.screen != App::PLAYING) return;
     if (A.pending == App::JOIN_CONNECT || A.pending == App::CREATE_CONNECT || A.pending == App::JOIN_INFO) {
         ImGui::SetNextWindowPos(ImVec2(W / 2.f, H / 2.f), 0, ImVec2(.5f, .5f));
-        ImGui::SetNextWindowSize(ImVec2(360, 0));
+        fitWindowSize(ImVec2(360, 0));
         ImGui::Begin("wait", nullptr, ImGuiWindowFlags_NoDecoration);
         RoomState rs = A.room.room();
         if (auto lg = ui::icon("ui/logo.png")) { ImGui::SetCursorPosX((360 - 56) * .5f); ImGui::Image(lg, ImVec2(56, 56)); }
@@ -2255,7 +2347,7 @@ static void uiGameOverlay(int W, int H, float top) {
     bool rep = A.replayOn;
     float mw = std::min(680.f, W - 40.f);
     ImGui::SetNextWindowPos(ImVec2(W / 2.f, top + (H - top) / 2.f), ImGuiCond_Always, ImVec2(.5f, .5f));
-    ImGui::SetNextWindowSize(ImVec2(mw, 0));
+    fitWindowSize(ImVec2(mw, 0));
     ImGui::SetNextWindowSizeConstraints(ImVec2(mw, 0), ImVec2(mw, H - top - 20));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18, 16));
     ImGui::Begin("menu", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
@@ -2291,11 +2383,15 @@ static void uiGameOverlay(int W, int H, float top) {
         {"menu_icons/exit.png", "Thoát game", 11, false, false},
     };
 #ifdef FBA_IOS
-    // gán phím bàn phím: không có trên iPhone; phím gộp / macro thành nút trên phím ảo (như Android)
-    items.erase(std::remove_if(items.begin(), items.end(), [](const It& it) { return it.act == 9; }), items.end());
-    items.insert(items.end() - 1, It{"menu_icons/keymap.png", "Chỉnh phím ảo", 12, false, false});
+    // "Gán phím" = ánh xạ phím bàn phím / tay cầm 4 người chơi (giống Android); phím gộp / macro là nút trên phím ảo
+    for (auto& it : items) if (it.act == 9) it.name = "Ánh xạ phím";
+    items.insert(items.end() - 1, It{"menu_icons/pad_edit.png", "Chỉnh phím ảo", 12, false, false});
 #endif
+#ifdef FBA_IOS
+    const int cols = portrait() ? 4 : 6;
+#else
     const int cols = 6;
+#endif
     float gap = 10, tw = (mw - 36 - gap * (cols - 1)) / cols;
     int act = -1;
     for (size_t i = 0; i < items.size(); ++i) {
@@ -2324,8 +2420,28 @@ static void uiGameOverlay(int W, int H, float top) {
     {   // tỉ lệ màn hình (F9)
         ImGui::Dummy(ImVec2(0, 2));
         ImGui::AlignTextToFramePadding();
+#ifdef FBA_IOS
+        // xếp nút chọn xuống dòng khi hết chỗ (iPhone dọc)
+        auto radios = [](const char* title, const char* const* names, int n, int cur, auto pick) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(title);
+            float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+            for (int i = 0; i < n; ++i) {
+                float w = ImGui::CalcTextSize(names[i]).x + ImGui::GetFrameHeight() + 14;
+                ImGui::SameLine(0, 14);
+                if (ImGui::GetCursorScreenPos().x + w > right) ImGui::NewLine();
+                if (ImGui::RadioButton(names[i], cur == i)) pick(i);
+            }
+        };
+        radios("Tỉ lệ màn hình:", kAspectNames, 4, A.aspectMode, [](int i) { setAspect(i); });
+        static const char* kOrient[] = {"Tự xoay", "Ngang", "Dọc"};
+        radios("Xoay màn hình:", kOrient, 3, g_gameOrient, [](int i) {
+            g_gameOrient = i; A.cfg.set("game_orient", std::to_string(i)); A.cfg.save(); applyOrientation(); g_padDirty = true;
+        });
+#else
         ImGui::TextUnformatted("Tỉ lệ màn hình (F9):");
         for (int i = 0; i < 4; ++i) { ImGui::SameLine(0, 14); if (ImGui::RadioButton(kAspectNames[i], A.aspectMode == i)) setAspect(i); }
+#endif
     }
     if (A.menuOpen && (A.showCombo || A.showMacro || A.showDip || A.showCheat || g_showKeys || g_showTurbo)) {
         ImGui::Dummy(ImVec2(0, 4));
@@ -2333,6 +2449,10 @@ static void uiGameOverlay(int W, int H, float top) {
         if (A.showCombo) uiCombo();
         if (A.showMacro) uiMacro();
         if (A.showDip || A.showCheat) optionList(A.showDip ? "fbneo-dipswitch-" : "fbneo-cheat-", A.showCheat);
+#ifdef FBA_IOS
+        if (g_showKeys) keysCards(ImGui::GetContentRegionAvail().x - 4);
+        else
+#endif
         if (g_showKeys) {
             float cw = (ImGui::GetContentRegionAvail().x - 16) / 2;
             ImGui::BeginGroup(); keysCards(cw); ImGui::EndGroup();
@@ -2350,8 +2470,13 @@ static void uiMenuBar() {
     bool playing = A.screen == App::PLAYING;
     bool online = A.game.netActive();
     bool host = !online || A.game.netSlot() == 0;
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12, 8));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10, 10));
+#ifdef FBA_IOS
+    const bool narrow = portrait();   // iPhone dọc: thanh menu gọn, bỏ chữ trạng thái bên phải
+#else
+    const bool narrow = false;
+#endif
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(narrow ? 7.f : 12.f, 8));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(narrow ? 4.f : 10.f, 10));
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 12);
     if (ImGui::BeginMainMenuBar()) {
         g_menuH = ImGui::GetWindowSize().y;
@@ -2428,8 +2553,10 @@ static void uiMenuBar() {
         // trạng thái bên phải
         std::string st = A.lobby.state() == Lobby::ONLINE ? "● " + A.lobby.me().name : "○ chưa đăng nhập";
         float tw = ImGui::CalcTextSize(st.c_str()).x;
-        ImGui::SameLine(ImGui::GetWindowWidth() - tw - 20);
-        ui::textCol(A.lobby.state() == Lobby::ONLINE ? ui::OK : ui::SUB, "%s", st.c_str());
+        if (!narrow) {
+            ImGui::SameLine(ImGui::GetWindowWidth() - tw - 20);
+            ui::textCol(A.lobby.state() == Lobby::ONLINE ? ui::OK : ui::SUB, "%s", st.c_str());
+        }
         ImGui::EndMainMenuBar();
     }
     ImGui::PopStyleVar(3);
@@ -2459,7 +2586,7 @@ static void patchNotesBody(const char* extra) {
 
 static void uiDialogs() {
     if (g_showAbout) { ImGui::OpenPopup("Giới thiệu"); g_showAbout = false; }
-    ImGui::SetNextWindowSize(ImVec2(500, 0));
+    fitWindowSize(ImVec2(500, 0));
     if (ImGui::BeginPopupModal("Giới thiệu", nullptr, ImGuiWindowFlags_NoResize)) {
         float cw = ImGui::GetContentRegionAvail().x;
         if (auto lg = ui::icon("ui/logo.png")) { ImGui::SetCursorPosX((cw - 80) * .5f + 16); ImGui::Image(lg, ImVec2(80, 80)); }
@@ -2484,7 +2611,7 @@ static void uiDialogs() {
     // ---- Bản vá lỗi: nội dung trang "BanVa" trên Sheet (gõ gì hiện nấy) + nút kiểm tra bản vá ngay ----
     static bool pnSyncing = false, pnSyncFail = false;
     if (g_showPatchNotes) { ImGui::OpenPopup("Bản vá lỗi"); g_showPatchNotes = false; pnSyncFail = false; A.patches.fetchNotes(); }
-    ImGui::SetNextWindowSize(ImVec2(560, 0));
+    fitWindowSize(ImVec2(560, 0));
     if (ImGui::BeginPopupModal("Bản vá lỗi", nullptr, ImGuiWindowFlags_NoResize)) {
         float cw = ImGui::GetContentRegionAvail().x;
         patchNotesBody(pnSyncFail ? "Không kết nối được máy chủ bản vá, thử lại sau." : nullptr);
@@ -2501,7 +2628,7 @@ static void uiDialogs() {
         ImGui::EndPopup();
     }
     if (g_showHelp) { ImGui::OpenPopup("Hướng dẫn"); g_showHelp = false; }
-    ImGui::SetNextWindowSize(ImVec2(560, 0));
+    fitWindowSize(ImVec2(560, 0));
     if (ImGui::BeginPopupModal("Hướng dẫn", nullptr, ImGuiWindowFlags_NoResize)) {
         auto line = [](const char* k, const char* v) { ui::textCol(ui::HEAD, "%s", k); ImGui::SameLine(150); ImGui::PushTextWrapPos(); ImGui::TextUnformatted(v); ImGui::PopTextWrapPos(); };
         line("Thư mục game", "Tệp → Chọn thư mục ROM… (cùng bộ ROM .zip với điện thoại, có neogeo.zip, pgm.zip…)");
@@ -2515,7 +2642,7 @@ static void uiDialogs() {
         ImGui::EndPopup();
     }
     if (g_showDriveDl) { ImGui::OpenPopup("Tải ROM từ Drive"); g_showDriveDl = false; }
-    ImGui::SetNextWindowSize(ImVec2(440, 0));
+    fitWindowSize(ImVec2(440, 0));
     if (ImGui::BeginPopupModal("Tải ROM từ Drive", nullptr, ImGuiWindowFlags_NoResize)) {
         static char buf[64] = "";
         ui::subText("Gõ tên file zip (vd kof98). App tự tải kèm game gốc / BIOS nếu thiếu.");
@@ -2615,7 +2742,8 @@ int main(int, char**) {
     g_padSkin = A.cfg.get("pad_skin", "skin_fbaonline");
     g_padHideWithController = A.cfg.get("pad_hide_ctrl", "1") == "1";
     makeDirs(joinPath(A.base, "skins"));
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");   // danh sách game / online / cài đặt: dọc (giống Android); vào game => applyOrientation
+    g_gameOrient = std::max(0, std::min(2, atoi(A.cfg.get("game_orient", "1").c_str())));
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
     g_fullscreen = true;   // trong game không có thanh menu
@@ -2628,7 +2756,7 @@ int main(int, char**) {
     SDL_Window* win = SDL_CreateWindow("FBA Online (thử iOS)", 0, 0, getenv("FBA_SIM_W") ? atoi(getenv("FBA_SIM_W")) : 1688,
                                        getenv("FBA_SIM_H") ? atoi(getenv("FBA_SIM_H")) : 780, 0);
 #elif defined(FBA_IOS)
-    SDL_Window* win = SDL_CreateWindow("FBA Online", 0, 0, 0, 0, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_BORDERLESS);
+    SDL_Window* win = SDL_CreateWindow("FBA Online", 0, 0, 0, 0, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE);
 #else
     SDL_Window* win = SDL_CreateWindow("FBA Online PC", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 760,
                                        SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
@@ -2717,10 +2845,17 @@ int main(int, char**) {
                 for (size_t i = 0; i < A.pads.size(); ++i)
                     if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(A.pads[i])) == ev.cdevice.which) { SDL_GameControllerClose(A.pads[i]); A.pads.erase(A.pads.begin() + i); break; }
             }
+            if (ev.type == SDL_CONTROLLERBUTTONDOWN && A.waitKey >= 0 && (A.waitKey < 100 || (A.waitKey >= 1100 && A.waitKey < 1400))) {
+                int code = PAD_CODE + ev.cbutton.button;   // gán nút tay cầm cho nút điều khiển
+                if (A.waitKey < 100) A.keys[0][A.waitKey] = code;
+                else A.keys[A.waitKey / 100 - 10][A.waitKey % 100] = code;
+                A.waitKey = -1; saveKeys(); continue;
+            }
             if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
                 if (A.waitKey >= 0) {
                     int sc = ev.key.keysym.sym == SDLK_BACKSPACE ? 0 : ev.key.keysym.scancode;   // Backspace = bỏ gán
-                    if (A.waitKey < 100) A.keys[A.waitKey] = sc;
+                    if (A.waitKey < 100) A.keys[0][A.waitKey] = sc;
+                    else if (A.waitKey >= 1100 && A.waitKey < 1400) A.keys[A.waitKey / 100 - 10][A.waitKey % 100] = sc;
                     else if (A.waitKey < 200) A.comboKeys[A.waitKey - 100] = sc;
                     else if (A.waitKey < 300) A.macroKeys[A.waitKey - 200] = sc;
                     else if (A.waitKey == 300) A.voiceKey = sc;
@@ -2761,7 +2896,11 @@ int main(int, char**) {
         }
         // phím vào game (không nhận khi menu mở / đang gõ chữ)
         if (A.screen == App::PLAYING && A.game.loaded()) {
-            A.game.setInput(A.menuOpen || g_chatInput ? 0 : readInput());
+            {
+                uint32_t in4[4] = {0, 0, 0, 0};
+                if (!A.menuOpen && !g_chatInput) readInputs(in4);
+                A.game.setInputs(in4);
+            }
             // chơi một mình: mở menu thì tạm dừng game (online không dừng được vì cả phòng chạy chung)
             static bool pausedByMenu = false;
             bool want = A.menuOpen && !A.game.netActive() && A.pending == App::NONE && !A.replayOn;
@@ -2784,7 +2923,7 @@ int main(int, char**) {
 #ifdef FBA_IOS
         {   // màn hình ảo phải đặt TRƯỚC NewFrame
             int ww, wh, ow, oh; SDL_GetWindowSize(win, &ww, &wh); SDL_GetRendererOutputSize(ren, &ow, &oh);
-            float us = std::max(0.45f, std::min(1.25f, wh / 560.f));
+            float us = uiScaleFor(ww, wh);
             ImGuiIO& io = ImGui::GetIO();
             io.DisplaySize = ImVec2(std::round(ww / us), std::round(wh / us));
             io.DisplayFramebufferScale = ImVec2(ow / io.DisplaySize.x, oh / io.DisplaySize.y);
@@ -2801,13 +2940,19 @@ int main(int, char**) {
 #ifdef FBA_IOS
         {   // giao diện thiết kế cho cửa sổ PC: vẽ trên màn hình ảo cao ~600 điểm rồi thu nhỏ vừa điện thoại
             float pxW = W * sc, pxH = H * sc;
-            g_uiScale = std::max(0.45f, std::min(1.25f, H / 560.f));
+            g_uiScale = uiScaleFor(W, H);
             W = (int)std::lround(W / g_uiScale); H = (int)std::lround(H / g_uiScale);
             sc = pxW / W;
             ImGuiIO& io = ImGui::GetIO();
             io.DisplaySize = ImVec2((float)W, (float)H);
             io.DisplayFramebufferScale = ImVec2(sc, sc);
             (void)pxH;
+            {   // dọc: chừa vùng tai thỏ / Dynamic Island phía trên (thanh menu + màn hình bắt đầu bên dưới)
+                float st = 0, sl = 0, sb = 0, sr = 0;
+                iosSafeInsets(st, sl, sb, sr);
+                g_topInset = H > W ? std::round(st / g_uiScale) : 0;
+                ((ImGuiViewportP*)ImGui::GetMainViewport())->BuildWorkInsetMin.y = g_topInset;
+            }
             // bàn phím ảo của iOS theo ô nhập chữ
             static bool kb = false;
             if (io.WantTextInput != kb) { kb = io.WantTextInput; if (kb) SDL_StartTextInput(); else SDL_StopTextInput(); }
@@ -2845,7 +2990,7 @@ int main(int, char**) {
                 const float pw = 330;
                 if (pos.x < 0) pos = ImVec2((W - pw) * .5f, 10);
                 ImGui::SetNextWindowPos(pos);
-                ImGui::SetNextWindowSize(ImVec2(pw, 0));
+                fitWindowSize(ImVec2(pw, 0));
                 ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::vcol(ui::WHITE, 0.94f));
                 ImGui::PushStyleColor(ImGuiCol_Border, ui::vcol(0x2AA9C9));
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14);
@@ -2897,7 +3042,7 @@ int main(int, char**) {
                     ImGui::SameLine(0, 8);
                     if (ui::soft("Mặc định", ImVec2(bw, 38))) g_pad.resetLayout();
                     if (ui::orange("Xong", ImVec2(cw, 40))) {
-                        A.cfg.set(padLayoutKey(), g_pad.save());
+                        A.cfg.set(padLayoutKeyFor(portrait()), g_pad.save());
                         A.cfg.save();
                         g_pad.setEditing(false);
                         if (pausedEdit && !A.game.netActive()) Engine::get().setPaused(false);
@@ -2915,8 +3060,13 @@ int main(int, char**) {
         g_menuH = 0;
         if (showBar) uiMenuBar();
         if (A.screen != App::PLAYING) {
-            ImGui::SetNextWindowPos(ImVec2(0, g_menuH));
-            ImGui::SetNextWindowSize(ImVec2((float)W, (float)H - g_menuH));
+#ifdef FBA_IOS
+            float mt = g_topInset + g_menuH;
+#else
+            float mt = g_menuH;
+#endif
+            ImGui::SetNextWindowPos(ImVec2(0, mt));
+            ImGui::SetNextWindowSize(ImVec2((float)W, (float)H - mt));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
@@ -2940,9 +3090,9 @@ int main(int, char**) {
         if (A.fetch.running()) {
             ImGui::SetNextWindowPos(ImVec2(W / 2.f, H / 2.f), 0, ImVec2(.5f, .5f));
 #ifdef FBA_IOS
-            ImGui::SetNextWindowSize(ImVec2(std::min(460.f, W - 20.f), 0));
+            fitWindowSize(ImVec2(std::min(460.f, W - 20.f), 0));
 #else
-            ImGui::SetNextWindowSize(ImVec2(460, 0));
+            fitWindowSize(ImVec2(460, 0));
 #endif
             ImGui::Begin("fetch", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
             uint64_t d = A.fetch.done(), t = A.fetch.total();
@@ -2959,10 +3109,10 @@ int main(int, char**) {
         // thông báo lỗi
         if (!A.modalMsg.empty() && !ImGui::IsPopupOpen("Thông báo")) ImGui::OpenPopup("Thông báo");
 #ifdef FBA_IOS
-        ImGui::SetNextWindowSize(ImVec2(std::min(500.f, W - 20.f), 0));
+        fitWindowSize(ImVec2(std::min(500.f, W - 20.f), 0));
         ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(W - 20.f, H - 24.f));
 #else
-        ImGui::SetNextWindowSize(ImVec2(500, 0));
+        fitWindowSize(ImVec2(500, 0));
 #endif
         if (ImGui::BeginPopupModal("Thông báo", nullptr, ImGuiWindowFlags_NoResize)) {
             ImGui::PushTextWrapPos();
@@ -3006,9 +3156,12 @@ int main(int, char**) {
                 } else cmb.clear();
                 if (sig != lastExtra) { lastExtra = sig; g_pad.setExtras(cmb, mac); g_padDirty = true; }
             }
-            if (g_padDirty || pw != lastW || ph != lastH || A.game.fireCount() != lastFire) {
+            static float lastVB = -1;
+            if (g_padDirty || pw != lastW || ph != lastH || A.game.fireCount() != lastFire || std::fabs(lastVB - g_videoBottomPx) > 1) {
+                lastVB = g_videoBottomPx;
+                g_pad.setPortraitTop(ph > pw ? g_videoBottomPx : 0);
                 int fire = A.game.fireCount() > 0 ? A.game.fireCount() : 4;
-                if (!g_pad.editing()) g_pad.load(A.cfg.get(padLayoutKey()));   // vị trí đã chỉnh (theo số nút bắn / OpenBOR)
+                if (!g_pad.editing()) g_pad.load(A.cfg.get(padLayoutKeyFor(ph > pw)));   // vị trí đã chỉnh (theo số nút bắn / OpenBOR)
                 if (A.game.consoleSys() == SYS_NES) {
                     g_pad.setFireImages({"BUTTON_B", "BUTTON_A", "BUTTON_TB", "BUTTON_TA"});
                     g_pad.setFireLabels({"B", "A", "TB", "TA"});

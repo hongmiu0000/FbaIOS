@@ -191,7 +191,7 @@ static void uiReplayBar(int W, int H) {
     bool done = st.size() >= 3 && st[2] == "1";
     float bw = std::min(760.f, W - 40.f);
     ImGui::SetNextWindowPos(ImVec2(W * .5f, H - 14.f), 0, ImVec2(.5f, 1));
-    ImGui::SetNextWindowSize(ImVec2(bw, 0));
+    fitWindowSize(ImVec2(bw, 0));
     ImGui::SetNextWindowBgAlpha(0.94f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 22);
     ImGui::Begin("replaybar", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav);
@@ -292,7 +292,7 @@ static void uiRoomPanel(int W, int H, float top) {
     }
     if (!g_roomPanel) return;
     ImGui::SetNextWindowPos(ImVec2(10, top + 56));
-    ImGui::SetNextWindowSize(ImVec2(300, 0));
+    fitWindowSize(ImVec2(300, 0));
     ImGui::SetNextWindowBgAlpha(0.96f);
     ImGui::Begin("roompanel", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav);
     float cw = ImGui::GetContentRegionAvail().x;
@@ -349,7 +349,7 @@ static void uiRoomPanel(int W, int H, float top) {
     ImGui::End();
 
     if (g_inviteList) { ImGui::OpenPopup("Mời vào phòng"); g_inviteList = false; }
-    ImGui::SetNextWindowSize(ImVec2(400, 460));
+    fitWindowSize(ImVec2(400, 460));
     if (ImGui::BeginPopupModal("Mời vào phòng", nullptr, ImGuiWindowFlags_NoResize)) {
         std::set<std::string> inRoom;
         for (auto& n : A.game.netNames) if (!n.empty()) inRoom.insert(n);
@@ -385,7 +385,7 @@ static void uiGameChat(int W, int H) {
     if (show.size() > 8) show.erase(show.begin(), show.end() - 8);
     if (!show.empty() || g_chatInput) {
         ImGui::SetNextWindowPos(ImVec2(12, H - (A.replayOn ? 86.f : 14.f)), 0, ImVec2(0, 1));
-        ImGui::SetNextWindowSize(ImVec2(std::min(520.f, W * 0.5f), 0));
+        fitWindowSize(ImVec2(std::min(520.f, W * 0.5f), 0));
         ImGui::SetNextWindowBgAlpha(g_chatInput ? 0.85f : 0.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, g_chatInput ? 1.f : 0.f);
         ImGui::Begin("gchat", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav |
@@ -572,7 +572,7 @@ static void uiSystemDialogs() {
     bool anyPopup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     if (g_updShown && A.screen != App::PLAYING && !anyPopup) { ImGui::OpenPopup("Có bản PC mới"); g_updShown = false; anyPopup = true; }
 #ifdef FBA_IOS
-    ImGui::SetNextWindowSize(ImVec2(480, 0));
+    fitWindowSize(ImVec2(480, 0));
     if (ImGui::BeginPopupModal("Có bản PC mới", nullptr, ImGuiWindowFlags_NoResize)) {
         std::lock_guard<std::mutex> lk(g_updMu);
         float cw = ImGui::GetContentRegionAvail().x, bw = (cw - 10) / 2;
@@ -589,7 +589,7 @@ static void uiSystemDialogs() {
     if (false)
 #endif
     {
-    ImGui::SetNextWindowSize(ImVec2(480, 0));
+    fitWindowSize(ImVec2(480, 0));
     if (ImGui::BeginPopupModal("Có bản PC mới", nullptr, ImGuiWindowFlags_NoResize)) {
         std::lock_guard<std::mutex> lk(g_updMu);
         auto& us = SelfUpdate::state();
@@ -647,7 +647,7 @@ static void uiSystemDialogs() {
         doneChecked = true;
         if (SelfUpdate::finishPending(A.base, doneVer, doneNotes)) { ImGui::OpenPopup("Đã cập nhật"); anyPopup = true; }
     }
-    ImGui::SetNextWindowSize(ImVec2(460, 0));
+    fitWindowSize(ImVec2(460, 0));
     if (ImGui::BeginPopupModal("Đã cập nhật", nullptr, ImGuiWindowFlags_NoResize)) {
         float cw = ImGui::GetContentRegionAvail().x;
         ImGui::PushFont(ui::fontBig()); ui::textCol(ui::OK, "Đã cập nhật lên %s", doneVer.c_str()); ImGui::PopFont();
@@ -663,7 +663,7 @@ static void uiSystemDialogs() {
         bool old;
         if (!missingBios(old).empty()) ImGui::OpenPopup("Cần tải BIOS");
     }
-    ImGui::SetNextWindowSize(ImVec2(480, 0));
+    fitWindowSize(ImVec2(480, 0));
     if (ImGui::BeginPopupModal("Cần tải BIOS", nullptr, ImGuiWindowFlags_NoResize)) {
         bool old;
         auto miss = missingBios(old);
@@ -690,7 +690,7 @@ static void uiSystemDialogs() {
         lastCheck = now();
         if (A.patches.pendingNotice(A.db, notice)) { showNotice = true; A.patches.fetchNotes(); ImGui::OpenPopup("Bản vá đã được áp dụng"); }
     }
-    ImGui::SetNextWindowSize(ImVec2(560, 0));
+    fitWindowSize(ImVec2(560, 0));
     if (ImGui::BeginPopupModal("Bản vá đã được áp dụng", nullptr, ImGuiWindowFlags_NoResize)) {
         // nội dung trang "BanVa" trên Sheet (gõ gì hiện nấy)
         float cw = ImGui::GetContentRegionAvail().x;

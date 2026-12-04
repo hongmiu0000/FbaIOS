@@ -79,7 +79,7 @@ static void uiSlots() {
     const bool save = g_slotMode == 1;
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * .5f, io.DisplaySize.y * .5f), ImGuiCond_Always, ImVec2(.5f, .5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(820.f, io.DisplaySize.x - 40), 0));
+    fitWindowSize(ImVec2(std::min(820.f, io.DisplaySize.x - 40), 0));
     if (!ImGui::BeginPopupModal("##slots", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
         g_slotOpen = false; g_slotMode = 0; slotTexClear();
         return;

@@ -47,6 +47,8 @@ public:
     void setFireLabels(const std::vector<std::string>& labels) { fireLbl_ = labels; }
     /** Máy nhà (NES / SNES): nút Xu dùng ảnh BUTTON_SELECT nếu skin có. */
     void setCoinSelect(bool on) { coinSelect_ = on; }
+    /** Màn hình dọc: đáy hình game (điểm ảnh thật) => hàng BẮT ĐẦU / XU / MENU / PL / AUTO đặt ngay dưới hình. 0 = ngang. */
+    void setPortraitTop(float y) { portTop_ = y; }
     /** Phím gộp (bit nút logic, 0 = ô trống) + tên macro. Đổi thì gọi layout lại. */
     void setExtras(const std::vector<uint32_t>& combos, const std::vector<std::string>& macros) { combos_ = combos; macros_ = macros; }
     /** Chữ cần ghi lên nút (phím gộp không có ảnh riêng, macro) — toạ độ điểm ảnh thật. */
@@ -86,6 +88,7 @@ private:
     bool showFire_ = true, online_ = false;
     std::vector<std::string> fireImg_, fireLbl_;
     bool coinSelect_ = false;
+    float portTop_ = 0;
     std::string fireImage(int fi, bool* blank) const;
     std::vector<uint32_t> combos_;
     std::vector<std::string> macros_;

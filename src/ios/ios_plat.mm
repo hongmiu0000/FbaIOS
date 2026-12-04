@@ -132,6 +132,46 @@ void iosOpenUrl(const std::string& url) {
     dispatch_async(dispatch_get_main_queue(), ^{ [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil]; });
 }
 
+/** Vùng an toàn (tai thỏ / Dynamic Island / thanh Home), đơn vị điểm. */
+void iosSafeInsets(float& top, float& left, float& bottom, float& right) {
+    top = left = bottom = right = 0;
+    @autoreleasepool {
+        UIWindow* w = nil;
+        for (UIWindow* x in [UIApplication sharedApplication].windows) if (x.isKeyWindow) { w = x; break; }
+        if (!w) w = [UIApplication sharedApplication].windows.firstObject;
+        if (!w) return;
+        UIEdgeInsets e = w.safeAreaInsets;
+        top = (float)e.top; left = (float)e.left; bottom = (float)e.bottom; right = (float)e.right;
+    }
+}
+
+/** Xoay màn hình: 0 = tự xoay (ngang + dọc), 1 = ngang, 2 = dọc. SDL đọc lại gợi ý SDL_HINT_ORIENTATIONS mỗi khi
+ *  UIKit hỏi hướng được phép => đặt gợi ý (main.cpp) rồi gọi hàm này để iOS xoay ngay. */
+void iosSetOrientation(int mode) {
+    @autoreleasepool {
+        UIInterfaceOrientationMask mask = mode == 1 ? UIInterfaceOrientationMaskLandscape
+                                        : mode == 2 ? UIInterfaceOrientationMaskPortrait : UIInterfaceOrientationMaskAllButUpsideDown;
+        UIWindow* w = nil;
+        for (UIWindow* x in [UIApplication sharedApplication].windows) if (x.isKeyWindow) { w = x; break; }
+        if (!w) w = [UIApplication sharedApplication].windows.firstObject;
+        UIViewController* vc = w.rootViewController;
+        if (@available(iOS 16.0, *)) {
+            [vc setNeedsUpdateOfSupportedInterfaceOrientations];
+            UIWindowScene* sc = w.windowScene;
+            if (sc && mode != 0) {
+                UIWindowSceneGeometryPreferencesIOS* p = [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
+                [sc requestGeometryUpdateWithPreferences:p errorHandler:^(NSError* e) { (void)e; }];
+            }
+        } else {
+            if (mode != 0) {
+                UIInterfaceOrientation o = mode == 1 ? UIInterfaceOrientationLandscapeRight : UIInterfaceOrientationPortrait;
+                [[UIDevice currentDevice] setValue:@(o) forKey:@"orientation"];
+            }
+            [UIViewController attemptRotationToDeviceOrientation];
+        }
+    }
+}
+
 /** Giữ màn hình sáng khi đang chơi. */
 void iosKeepAwake(bool on) {
     dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication sharedApplication].idleTimerDisabled = on ? YES : NO; });

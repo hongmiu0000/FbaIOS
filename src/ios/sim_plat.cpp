@@ -28,4 +28,10 @@ bool httpDownload(const std::string& url, const std::string& path, const std::fu
 }
 void iosOpenUrl(const std::string& url) { fprintf(stderr, "[sim] open %s\n", url.c_str()); }
 void iosKeepAwake(bool on) { fprintf(stderr, "[sim] keepAwake %d\n", (int)on); }
+void iosSafeInsets(float& top, float& left, float& bottom, float& right) {
+    top = getenv("FBA_SIM_SAFE_TOP") ? (float)atof(getenv("FBA_SIM_SAFE_TOP")) : 0;
+    left = right = 0;
+    bottom = getenv("FBA_SIM_SAFE_BOTTOM") ? (float)atof(getenv("FBA_SIM_SAFE_BOTTOM")) : 0;
+}
+void iosSetOrientation(int mode) { fprintf(stderr, "[sim] orientation %d\n", mode); }
 }  // namespace fba

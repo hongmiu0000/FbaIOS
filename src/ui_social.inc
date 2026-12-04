@@ -195,7 +195,7 @@ static void uiFriendsTab() {
 /** Cửa sổ tin nhắn riêng (nổi, kéo được). */
 static void uiPmWindow() {
     if (!g_pmOpen) return;
-    ImGui::SetNextWindowSize(ImVec2(440, 520), ImGuiCond_FirstUseEver);
+    fitWindowSize(ImVec2(440, 520), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(.5f, .5f));
     std::string title = "Tin nhắn · " + g_pmName + "###pm";
     bool open = true;
@@ -252,7 +252,7 @@ static void changeAvatar() {
 static void uiProfile() {
     Me me = A.lobby.me();
     if (g_profileOpen) { ImGui::OpenPopup("Tài khoản"); g_profileOpen = false; }
-    ImGui::SetNextWindowSize(ImVec2(420, 0));
+    fitWindowSize(ImVec2(420, 0));
     if (ImGui::BeginPopupModal("Tài khoản", nullptr, ImGuiWindowFlags_NoResize)) {
         float cw = ImGui::GetContentRegionAvail().x;
         ImGui::SetCursorPosX((cw - 84) * .5f + ImGui::GetStyle().WindowPadding.x);
@@ -285,7 +285,7 @@ static void uiProfile() {
         ImGui::EndPopup();
     }
     if (g_nameDlg) { ImGui::OpenPopup("Đổi tên hiển thị"); g_nameDlg = false; }
-    ImGui::SetNextWindowSize(ImVec2(400, 0));
+    fitWindowSize(ImVec2(400, 0));
     if (ImGui::BeginPopupModal("Đổi tên hiển thị", nullptr, ImGuiWindowFlags_NoResize)) {
         static char buf[48] = "";
         if (ImGui::IsWindowAppearing()) { strncpy(buf, me.name.c_str(), sizeof buf - 1); ImGui::SetKeyboardFocusHere(); }
@@ -298,7 +298,7 @@ static void uiProfile() {
         ImGui::EndPopup();
     }
     if (g_passDlg) { ImGui::OpenPopup("Đổi mật khẩu"); g_passDlg = false; }
-    ImGui::SetNextWindowSize(ImVec2(400, 0));
+    fitWindowSize(ImVec2(400, 0));
     if (ImGui::BeginPopupModal("Đổi mật khẩu", nullptr, ImGuiWindowFlags_NoResize)) {
         static char o[64] = "", n1[64] = "", n2[64] = "";
         float cw = ImGui::GetContentRegionAvail().x;
@@ -341,7 +341,7 @@ static void adminActions(const std::string& uid, const std::string& name, bool m
 
 static void uiAdmin() {
     if (g_adminUserOpen) { ImGui::OpenPopup("Quản trị###adm1"); g_adminUserOpen = false; }
-    ImGui::SetNextWindowSize(ImVec2(380, 0));
+    fitWindowSize(ImVec2(380, 0));
     if (ImGui::BeginPopupModal("Quản trị###adm1", nullptr, ImGuiWindowFlags_NoResize)) {
         ui::textCol(ui::HEAD, "%s", g_adminName.c_str());
         bool muted = false;
@@ -352,7 +352,7 @@ static void uiAdmin() {
         ImGui::EndPopup();
     }
     if (!g_adminOpen) return;
-    ImGui::SetNextWindowSize(ImVec2(720, 560), ImGuiCond_FirstUseEver);
+    fitWindowSize(ImVec2(720, 560), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(.5f, .5f));
     if (ImGui::Begin("Quản trị người chơi", &g_adminOpen, ImGuiWindowFlags_NoCollapse)) {
         static char q[48] = "";
@@ -398,7 +398,7 @@ static void uiInvites() {
     for (auto& i : A.lobby.takeInvites()) g_invites.push_back(i);
     if (g_invites.empty()) return;
     if (!ImGui::IsPopupOpen("Lời mời chơi")) ImGui::OpenPopup("Lời mời chơi");
-    ImGui::SetNextWindowSize(ImVec2(420, 0));
+    fitWindowSize(ImVec2(420, 0));
     if (ImGui::BeginPopupModal("Lời mời chơi", nullptr, ImGuiWindowFlags_NoResize)) {
         Invite in = g_invites.front();
         float cw = ImGui::GetContentRegionAvail().x;
@@ -431,10 +431,10 @@ static void uiCreateRoomDialog() {
     if (g_createDlg) { ImGui::OpenPopup("Tạo phòng###crt"); g_createDlg = false; }
 #ifdef FBA_IOS
     ImVec2 view = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowSize(ImVec2(std::min(480.f, view.x - 20), 0));
+    fitWindowSize(ImVec2(std::min(480.f, view.x - 20), 0));
     ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(view.x - 20, view.y - 24));
 #else
-    ImGui::SetNextWindowSize(ImVec2(480, 0));
+    fitWindowSize(ImVec2(480, 0));
 #endif
     if (!ImGui::BeginPopupModal("Tạo phòng###crt", nullptr, ImGuiWindowFlags_NoResize)) return;
     float cw = ImGui::GetContentRegionAvail().x;

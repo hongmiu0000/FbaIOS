@@ -53,6 +53,8 @@ public:
     /** Phím logic (bit Btn) => phím RetroPad của lõi. */
     uint32_t toRetro(uint32_t logical) const;
     void setInput(uint32_t logical);
+    /** Phím 4 người chơi (chơi một mình: cổng 1..4; online: gộp hết vào người chơi của máy này). */
+    void setInputs(const uint32_t logical[4]);
 
     // ---- online ----
     bool netStart(int fd, const GoInfo& go);
