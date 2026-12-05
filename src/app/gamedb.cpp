@@ -4,8 +4,13 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <map>
 #include <set>
 #include <vector>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace fba {
 
@@ -101,6 +106,22 @@ static std::string cueFirstFile(const std::string& cue) {
 }
 #endif
 
+bool isSymlinkPath(const std::string& path) {
+#ifndef _WIN32
+    struct stat st;
+    return lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+#else
+    (void)path;
+    return false;
+#endif
+}
+
+bool isHiddenRomFolder(const std::string& name) {
+    if (name.empty() || name[0] == '.') return true;
+    std::string l = lower(name);
+    return l == "romdata" || l == "romdata_auto" || l == "ips" || l == "icon" || l == "icons" || l == "cheats" || l == "__macosx";
+}
+
 std::vector<RomEntry> scanRoms(const std::string& dir, const GameDb& db) {
     static const std::set<std::string> bios = {"neogeo", "pgm", "qsound", "decocass", "isgsm", "midssio", "nmk004", "ym2608",
                                                "cchip", "bubsys", "skns", "namcoc69", "namcoc70", "namcoc75", "neocdz", "spec128"};
@@ -118,6 +139,7 @@ std::vector<RomEntry> scanRoms(const std::string& dir, const GameDb& db) {
             }
 #endif
     for (auto& n : listDir(dir)) {
+        if (isSymlinkPath(joinPath(dir, n))) continue;   // liên kết tạm của app (game ở thư mục con) không phải game
 #ifdef FBA_IOS
         if (endsWithI(n, ".pak")) {   // OpenBOR (lõi AnyBOR): nạp thẳng file .pak
             RomEntry e;
@@ -177,6 +199,37 @@ std::vector<RomEntry> scanRoms(const std::string& dir, const GameDb& db) {
     }
     std::sort(out.begin(), out.end(), [](const RomEntry& a, const RomEntry& b) { return lower(a.title) < lower(b.title); });
     return out;
+}
+
+std::vector<RomEntry> scanRomsTree(const std::string& root, const GameDb& db, std::vector<std::string>* folders,
+                                   std::map<std::string, std::string>* zipIndex) {
+    std::vector<RomEntry> all;
+    int dirs = 0;
+    std::function<void(const std::string&, const std::string&, int)> walk = [&](const std::string& abs, const std::string& rel, int depth) {
+        for (auto& e : scanRoms(abs, db)) {
+            e.dir = rel;
+            e.mtime = fileMtime(e.file);
+            e.size = fileSize(e.file);
+            all.push_back(std::move(e));
+        }
+        if (depth >= 6) return;
+        auto names = listDir(abs);
+        std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) { return lower(a) < lower(b); });
+        if (zipIndex && !rel.empty())
+            for (auto& n : names)
+                if (endsWithI(n, ".zip") && !isSymlinkPath(joinPath(abs, n))) zipIndex->emplace(lower(n), joinPath(abs, n));
+        for (auto& n : names) {
+            if (isHiddenRomFolder(n)) continue;
+            std::string path = joinPath(abs, n);
+            if (!isDir(path) || isSymlinkPath(path)) continue;
+            if (++dirs > 600) return;
+            std::string r2 = rel.empty() ? n : rel + "/" + n;
+            if (folders) folders->push_back(r2);
+            walk(path, r2, depth + 1);
+        }
+    };
+    walk(root, "", 0);
+    return all;
 }
 
 }  // namespace fba

@@ -412,7 +412,7 @@ static void uiInvites() {
         ui::badge((in.game + ".zip").c_str(), ui::BLUE_BG, ui::BLUE_FG);
         ImGui::EndGroup();
         ImGui::Dummy(ImVec2(0, 6));
-        bool have = fileExists(joinPath(A.paths.romDir, in.game + ".zip"));
+        bool have = romOwned(in.game);
         if (ui::orange(have ? "Vào chơi" : "Tải & vào chơi", ImVec2((cw - 10) / 2, 42))) {
             g_invites.erase(g_invites.begin());
             ImGui::CloseCurrentPopup();

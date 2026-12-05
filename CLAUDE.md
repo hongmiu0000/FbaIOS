@@ -36,3 +36,10 @@
 
 ## Tên app
 - Tên hiển thị bản iPhone là **iFba Online** (`CFBundleDisplayName` / `CFBundleName` trong `ios/Info.plist`, hằng `APP_NAME` trong `main.cpp`; thư mục trong ứng dụng Tệp cũng hiện tên này). Giữ nguyên `CFBundleIdentifier` (com.fba.online) và tên file thực thi `FbaOnline` để cài đè Sideloadly vẫn giữ dữ liệu cũ; app Android / PC vẫn là "FBA Online".
+
+## Thư viện game: thư mục con, lọc, sắp xếp (12/2026, bản iPhone)
+- **Duyệt thư mục con trong `roms`** (chỉ trong roms, không lên trên được; hàng "Quay lại" ở đầu). `scanRomsTree()` (gamedb.cpp) quét đệ quy tối đa 6 cấp, mỗi `RomEntry` có `dir` (đường dẫn tương đối), `mtime`, `size`. `A.folders` = các thư mục con.
+- **Thư mục app tạo / dùng riêng bị ẩn** (`isHiddenRomFolder`): bắt đầu bằng dấu chấm, `romdata`, `romdata_auto`, `ips`, `icon`, `icons`, `cheats`, `__MACOSX`. Thêm thư mục riêng mới của app trong roms => nhớ thêm vào hàm này.
+- **Game arcade (zip FBNeo) nằm ở thư mục con vẫn chơi được**: lõi / RomData / tải ROM đều tìm zip ngay trong roms gốc, nên khi chơi / tạo phòng / vào phòng / mở thẻ game, app đặt **liên kết tượng trưng tạm** (`ensureRootLinks`, đường dẫn tuyệt đối) ở roms gốc trỏ tới zip + game gốc + BIOS (tra bằng `g_zipIndex`). Liên kết bị dọn khi thoát game, khi quét lại (`clearRootLinks`) và **không bao giờ hiện thành game** (`scanRoms` bỏ qua liên kết). Đừng gọi hàm tìm zip kiểu `joinPath(romDir, set + ".zip")` để kiểm tra "đã có ROM" => dùng `romOwned()`.
+- **Lọc** (Tất cả / Arcade / Hack-đổi tên / OpenBOR / NES / SNES / PS1, chỉ hiện loại đang có) và **sắp xếp** (Tên A→Z / Z→A / Mới nhất / Cũ nhất / Dung lượng), lưu trong cấu hình (`lib_filter`, `lib_sort`). Gõ chữ tìm => tìm trong mọi thư mục (danh sách phẳng, có ghi thư mục chứa game). Màn tạo phòng: danh sách phẳng, chỉ game arcade.
+- Dựng danh sách ở `refreshRomView()` (có cache theo khoá thư mục|tìm|lọc|xếp), vẽ ở `romGrid()`.

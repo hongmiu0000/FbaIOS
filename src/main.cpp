@@ -16,6 +16,11 @@
 #include "app/keys.h"
 #include "app/romcloud.h"
 #include <functional>
+#ifdef FBA_IOS
+#include <unistd.h>
+#include <climits>
+#include <cstdlib>
+#endif
 #include "app/lobby.h"
 #include "app/room.h"
 #include "app/util.h"
@@ -78,6 +83,7 @@ struct App {
     Config cfg;
     GameDb db;
     std::vector<RomEntry> roms;
+    std::vector<std::string> folders;   // thư mục con của roms (bản iPhone)
     Game game;
     Lobby lobby;
     RoomConn room;
@@ -154,6 +160,12 @@ struct App {
     std::vector<SDL_GameController*> pads;
 };
 static App A;
+#ifdef FBA_IOS
+static void clearRootLinks();
+static void ensureRootLinks(const RomEntry& r);
+static void ensureRootLinksFor(const std::string& game);
+#endif
+static bool romOwned(const std::string& game);
 
 /** Đặt cỡ cửa sổ / hộp thoại kế tiếp, không vượt màn hình (iPhone dọc chỉ rộng ~430 điểm). */
 static void fitWindowSize(const ImVec2& sz, ImGuiCond cond = 0) {
@@ -503,6 +515,7 @@ static void leaveGame() {
     A.screen = A.back == App::PLAYING ? App::LIBRARY : A.back;
     A.menuOpen = A.showDip = A.showCheat = A.showCombo = A.showMacro = false;
 #ifdef FBA_IOS
+    clearRootLinks();   // liên kết tạm tới game ở thư mục con
     iosKeepAwake(false);
     if (g_pad.editing()) g_pad.setEditing(false);
     g_pad.releaseAll();
@@ -620,6 +633,9 @@ static void playOffline(const RomEntry& r) {
         return;
     }
 #endif
+#ifdef FBA_IOS
+    ensureRootLinks(r);
+#endif
     std::string dat = localDat(r.set);
     if (!A.db.has(r.set) && dat.empty() && !g_datErr.empty()) { loadError(g_datErr); return; }
     auto miss = missingZips(A.db, A.paths.romDir, r.set);
@@ -658,6 +674,9 @@ static void startJoin(const std::string& code, bool watch) {
 }
 
 static void createRoom(const RomEntry& r, const std::string& title, const std::string& pass, int delay) {
+#ifdef FBA_IOS
+    ensureRootLinks(r);
+#endif
     std::string dat = localDat(r.set);
     if (!A.db.has(r.set) && dat.empty() && !isCoreOnlyDriver(r.set, &A.patches)) {
         A.modalMsg = r.set + " là bản hack / ROM đổi tên chưa nhận dạng được.\n" + g_datErr;
@@ -686,6 +705,9 @@ static void createRoom(const RomEntry& r, const std::string& title, const std::s
 }
 
 static void continueJoin(const RoomInfo& info) {
+#ifdef FBA_IOS
+    ensureRootLinksFor(info.game);
+#endif
     std::string dat, ini;
     splitCheats(info.dat, dat, ini);
     // thiếu ROM (hoặc game gốc / BIOS, hoặc zip gốc mà bản hack cần): tự tải từ Drive rồi vào tiếp
@@ -922,9 +944,67 @@ struct IconLoader {
 };
 static IconLoader* g_iconLoader = new IconLoader();   // cố ý không giải phóng (luồng nền chạy tới khi thoát app)
 #endif
+#ifdef FBA_IOS
+// ---- duyệt thư mục con trong roms (bản iPhone)
+static std::map<std::string, std::string> g_zipIndex;   // zip nằm trong thư mục con: tên chữ thường -> đường dẫn
+static std::string g_browse;                            // thư mục đang xem, tương đối từ roms ("" = gốc)
+static bool g_browseChanged = false;                    // vừa đổi thư mục: danh sách cuộn về đầu
+static int g_sortMode = 0, g_filterMode = 0;            // sắp xếp / lọc (lưu trong cấu hình)
+
+/** Xoá mọi liên kết tượng trưng trong thư mục roms gốc (app đặt tạm để chơi game ở thư mục con). */
+static void clearRootLinks() {
+    for (auto& n : listDir(A.paths.romDir)) {
+        std::string p = joinPath(A.paths.romDir, n);
+        if (isSymlinkPath(p)) ::unlink(p.c_str());
+    }
+}
+/** Lõi / RomData / tải ROM đều tìm zip ngay trong thư mục roms gốc: zip nằm ở thư mục con thì đặt liên kết tạm ở gốc trỏ tới nó. */
+static void linkIntoRoot(const std::string& name, const std::string& target) {
+    std::string at = joinPath(A.paths.romDir, name);
+    if (target.empty() || fileExists(at)) return;
+    char abs[PATH_MAX];
+    if (!::realpath(target.c_str(), abs)) return;   // đích phải tồn tại; liên kết luôn trỏ đường dẫn tuyệt đối
+    ::unlink(at.c_str());                           // dọn liên kết hỏng còn sót (fileExists coi là không có)
+    ::symlink(abs, at.c_str());
+}
+static void ensureRootZip(const std::string& name) {   // name: "kof98.zip"
+    auto it = g_zipIndex.find(lower(name));
+    if (it != g_zipIndex.end()) linkIntoRoot(name, it->second);
+}
+/** Game arcade (zip): đảm bảo zip của nó, game gốc và BIOS thấy được từ thư mục roms gốc. */
+static void ensureRootLinks(const RomEntry& r) {
+    if (g_zipIndex.empty() || r.pak || r.sys != SYS_ARCADE) return;
+    if (!r.dir.empty()) linkIntoRoot(r.set + ".zip", r.file);
+    if (A.db.has(r.set)) { for (auto& n : neededZips(A.db, r.set)) ensureRootZip(n + ".zip"); }
+    else if (!r.dir.empty()) {   // bản hack / zip đổi tên: game gốc thường nằm cùng thư mục
+        std::string dir = r.file.substr(0, r.file.find_last_of('/'));
+        for (auto& n : listDir(dir)) if (endsWithI(n, ".zip")) linkIntoRoot(n, joinPath(dir, n));
+    }
+}
+static void ensureRootLinksFor(const std::string& game) {   // vào phòng: chỉ biết tên game
+    if (g_zipIndex.empty()) return;
+    ensureRootZip(game + ".zip");
+    if (A.db.has(game)) for (auto& n : neededZips(A.db, game)) ensureRootZip(n + ".zip");
+}
+/** Máy đã có zip này chưa (ở thư mục roms gốc hoặc thư mục con). */
+static bool romOwned(const std::string& game) {
+    return fileExists(joinPath(A.paths.romDir, game + ".zip")) || g_zipIndex.count(lower(game + ".zip")) > 0;
+}
+#else
+static bool romOwned(const std::string& game) { return fileExists(joinPath(A.paths.romDir, game + ".zip")); }
+#endif
+
 static void rescan() {
     ++g_romRev;
+#ifdef FBA_IOS
+    clearRootLinks();
+    g_zipIndex.clear();
+    A.folders.clear();
+    A.roms = scanRomsTree(A.paths.romDir, A.db, &A.folders, &g_zipIndex);
+    if (!g_browse.empty() && std::find(A.folders.begin(), A.folders.end(), g_browse) == A.folders.end()) g_browse.clear();   // thư mục đã bị xoá
+#else
     A.roms = scanRoms(A.paths.romDir, A.db);
+#endif
 #ifdef FBA_IOS
     for (auto& entry : g_gameIconTextures)
         if (entry.second) SDL_DestroyTexture((SDL_Texture*)(intptr_t)entry.second);
@@ -1076,11 +1156,102 @@ static std::vector<int> g_romIdx;      // chỉ số game khớp ô tìm kiếm 
 static std::string g_romIdxKey;
 
 /** Lưới thẻ game (cardHolder bên Android). Trả về true khi bấm nút hành động. dbl = bấm đúp vào thẻ. */
+#ifdef FBA_IOS
+// ---- lọc / sắp xếp / thư mục con của danh sách game (bản iPhone)
+struct FolderRow { std::string name, rel; int count; };
+static std::vector<FolderRow> g_folderRows;   // thư mục con của thư mục đang xem
+static int g_catCount[7];                     // số game theo loại (toàn thư viện)
+static const char* const kCatName[7] = {"Tất cả", "Arcade", "Hack / đổi tên", "OpenBOR", "NES", "SNES", "PS1"};
+static const char* const kSortName[5] = {"Tên A→Z", "Tên Z→A", "Mới nhất", "Cũ nhất", "Dung lượng"};
+/** Loại game để lọc: 1 Arcade (FBNeo), 2 hack / zip đổi tên, 3 OpenBOR, 4 NES, 5 SNES, 6 PS1. */
+static int romCategory(const RomEntry& r) { return r.pak ? 3 : r.sys == SYS_NES ? 4 : r.sys == SYS_SNES ? 5 : r.sys == SYS_PS1 ? 6 : r.known ? 1 : 2; }
+static std::string parentRel(const std::string& rel) { size_t k = rel.find_last_of('/'); return k == std::string::npos ? std::string() : rel.substr(0, k); }
+static std::string lastRel(const std::string& rel) { size_t k = rel.find_last_of('/'); return k == std::string::npos ? rel : rel.substr(k + 1); }
+static void libPrefsLoad() {
+    static bool loaded = false;
+    if (loaded) return;
+    loaded = true;
+    g_sortMode = std::max(0, std::min(4, atoi(A.cfg.get("lib_sort", "0").c_str())));
+    g_filterMode = std::max(0, std::min(6, atoi(A.cfg.get("lib_filter", "0").c_str())));
+}
+static void libPrefsSave() { A.cfg.set("lib_sort", std::to_string(g_sortMode)); A.cfg.set("lib_filter", std::to_string(g_filterMode)); A.cfg.save(); }
+static void browseTo(const std::string& rel) { g_browse = rel; g_browseChanged = true; }
+
+/** Dựng lại danh sách hiển thị (chỉ khi đổi chữ tìm / thư mục / lọc / sắp xếp / danh sách): game + thư mục con của thư mục đang xem. */
+static void refreshRomView(const char* id) {
+    libPrefsLoad();
+    const bool lib = !strcmp(id, "lib");
+    std::string key = std::string(id) + "|" + std::to_string(g_romRev) + "|" + std::to_string(A.roms.size()) + "|" + A.search + "|" + g_browse +
+                      "|" + std::to_string(g_sortMode) + "|" + std::to_string(g_filterMode);
+    if (key == g_romIdxKey) return;
+    g_romIdxKey = key;
+    g_romIdx.clear();
+    g_folderRows.clear();
+    for (int& c : g_catCount) c = 0;
+    for (auto& r : A.roms) { ++g_catCount[0]; ++g_catCount[romCategory(r)]; }
+    std::string q = foldVi(A.search);
+    while (!q.empty() && q.back() == ' ') q.pop_back();
+    const int cat = lib ? g_filterMode : 0;
+    const bool browsing = lib && q.empty();   // đang tìm chữ => tìm trong mọi thư mục (danh sách phẳng)
+    std::map<std::string, int> sub;           // thư mục con trực tiếp -> số game (đã lọc)
+    for (size_t i = 0; i < A.roms.size(); ++i) {
+        auto& r = A.roms[i];
+        if (r.solo() && !strcmp(id, "create")) continue;   // OpenBOR / NES / SNES chưa chơi online được
+        if (cat && romCategory(r) != cat) continue;
+        if (!q.empty() && foldVi(r.title).find(q) == std::string::npos && foldVi(r.set).find(q) == std::string::npos &&
+            foldVi(baseName(r.file)).find(q) == std::string::npos && foldVi(r.dir).find(q) == std::string::npos) continue;
+        if (!browsing) { g_romIdx.push_back((int)i); continue; }
+        if (r.dir == g_browse) { g_romIdx.push_back((int)i); continue; }
+        std::string rest;
+        if (g_browse.empty()) rest = r.dir;
+        else if (startsWith(r.dir, g_browse + "/")) rest = r.dir.substr(g_browse.size() + 1);
+        else continue;
+        size_t k = rest.find('/');
+        ++sub[g_browse.empty() ? rest.substr(0, k) : g_browse + "/" + rest.substr(0, k)];
+    }
+    if (browsing)
+        for (auto& f : A.folders) {
+            if (parentRel(f) != g_browse) continue;
+            int n = sub.count(f) ? sub[f] : 0;
+            if (cat && n == 0) continue;   // đang lọc: chỉ giữ thư mục có game khớp
+            g_folderRows.push_back({lastRel(f), f, n});
+        }
+    auto nameKey = [](const RomEntry& r) { return lower(baseName(r.file)); };
+    std::stable_sort(g_romIdx.begin(), g_romIdx.end(), [&](int x, int y) {
+        const RomEntry& a = A.roms[x]; const RomEntry& b = A.roms[y];
+        switch (g_sortMode) {
+            case 1: return nameKey(a) > nameKey(b);
+            case 2: if (a.mtime != b.mtime) return a.mtime > b.mtime; break;
+            case 3: if (a.mtime != b.mtime) return a.mtime < b.mtime; break;
+            case 4: if (a.size != b.size) return a.size > b.size; break;
+            default: break;
+        }
+        return nameKey(a) < nameKey(b);
+    });
+    std::stable_sort(g_folderRows.begin(), g_folderRows.end(), [](const FolderRow& a, const FolderRow& b) { return lower(a.name) < lower(b.name); });
+}
+
+/** Khung thẻ một hàng danh sách (game / thư mục). Trả về true khi được bấm (không phải vuốt). */
+static bool listCard(ImDrawList* draw, ImVec2& p, ImVec2& end) {
+    p = ImGui::GetCursorScreenPos();
+    float width = ImGui::GetContentRegionAvail().x;
+    end = ImVec2(p.x + width, p.y + 64);
+    bool click = ImGui::InvisibleButton("##game", ImVec2(width, 64));
+    bool lit = ImGui::IsItemActive() && !g_touchScrolling;   // chỉ sáng lúc đang bấm (cảm ứng không có "rê chuột")
+    draw->AddRectFilled(p, end, ui::col(lit ? ui::SURFACE : ui::BG), 14);
+    draw->AddRect(p, end, ui::col(ui::LINE), 14);
+    return click && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 64.f;
+}
+#endif
+
 static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* infoClicked) {
     bool chosen = false;
 #ifdef FBA_IOS
     g_iconLoader->pump(3);   // tạo texture icon đã giải mã xong (nền), tối đa 3 ảnh / khung hình
 #endif
+#ifdef FBA_IOS
+    refreshRomView(id);
+#else
     {   // lọc theo chữ tìm: chỉ tính lại khi đổi chữ / danh sách (không làm mỗi khung hình)
         std::string key = std::string(id) + "|" + std::to_string(g_romRev) + "|" + std::to_string(A.roms.size()) + "|" + A.search;
         if (key != g_romIdxKey) {
@@ -1096,52 +1267,92 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
             }
         }
     }
+#endif
     const std::vector<int>& idx = g_romIdx;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 6));
     ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
+#ifdef FBA_IOS
+    if (idx.empty() && g_folderRows.empty()) {
+        ImGui::Dummy(ImVec2(0, 20));
+        if (A.roms.empty())
+            ui::subText("Chưa có game. Chép file .zip / .pak / .nes / .sfc / đĩa PS1 (.cue + .bin, .chd, .pbp) vào Tệp → Trên iPhone → iFba Online → roms (thư mục con cũng được), rồi bấm làm mới.");
+        else if (A.search[0]) ui::subText("Không có game nào khớp \"%s\".", A.search);
+        else if (g_filterMode && !strcmp(id, "lib")) ui::subText("Không có game nào khớp bộ lọc \"%s\" ở đây.", kCatName[g_filterMode]);
+        else ui::subText("Thư mục này chưa có game.");
+    }
+#else
     if (idx.empty()) {
         ImGui::Dummy(ImVec2(0, 20));
-#ifdef FBA_IOS
-        ui::subText(A.roms.empty() ? "Chưa có game. Chép file .zip / .pak / .nes / .sfc / đĩa PS1 (.cue + .bin, .chd, .pbp) vào Tệp → Trên iPhone → iFba Online → roms, rồi bấm làm mới."
-                                   : "Không có game nào khớp \"%s\".", A.search);
-#else
         ui::subText(A.roms.empty() ? "Chưa có game. Vào Tệp → Chọn thư mục ROM… (thư mục chứa file .zip / game OpenBOR .pak / ROM NES, SNES / đĩa PS1), hoặc tải ROM từ Drive."
                                    : "Không có game nào khớp \"%s\".", A.search);
-#endif
     }
+#endif
 #ifdef FBA_IOS
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 8));
+    if (g_browseChanged && !strcmp(id, "lib")) { ImGui::SetScrollY(0); g_browseChanged = false; }
+    const bool lib = !strcmp(id, "lib");
+    const bool hasUp = lib && !g_browse.empty() && !A.search[0];
+    const int nUp = hasUp ? 1 : 0, nFolders = (int)g_folderRows.size(), nRoms = (int)idx.size();
     ImGuiListClipper list;
     const float rowHeight = 72;
-    list.Begin((int)idx.size(), rowHeight);
+    list.Begin(nUp + nFolders + nRoms, rowHeight);
     ImDrawList* draw = ImGui::GetWindowDrawList();
+    auto drawFolder = [&](ImVec2 p, bool back) {
+        ImVec2 c(p.x + 32, p.y + 32);
+        if (back) {
+            draw->AddCircleFilled(c, 20, ui::col(ui::SURFACE));
+            draw->AddText(ImVec2(c.x - 4, c.y - 11), ui::col(ui::HEAD), "‹");
+        } else {   // thư mục vẽ tay (không phụ thuộc file ảnh)
+            draw->AddRectFilled(ImVec2(p.x + 12, p.y + 16), ImVec2(p.x + 30, p.y + 26), ui::col(0xFFAD66), 4);
+            draw->AddRectFilled(ImVec2(p.x + 12, p.y + 21), ImVec2(p.x + 52, p.y + 47), ui::col(0xFFC58F), 6);
+        }
+    };
+    auto drawTexts = [&](ImVec2 p, ImVec2 end, const std::string& title, const std::string& subtitle) {
+        float tx = p.x + 64;
+        draw->PushClipRect(ImVec2(tx, p.y + 4), ImVec2(end.x - 24, end.y - 4), true);
+        ImGui::RenderTextEllipsis(draw, ImVec2(tx, p.y + 10), ImVec2(end.x - 24, p.y + 32), end.x - 24, end.x - 24, title.c_str(), nullptr, nullptr);
+        ImGui::PushFont(ui::fontSmall());
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::vcol(ui::SUB));
+        ImGui::RenderTextEllipsis(draw, ImVec2(tx, p.y + 36), ImVec2(end.x - 24, end.y - 4), end.x - 24, end.x - 24, subtitle.c_str(), nullptr, nullptr);
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        draw->PopClipRect();
+    };
     while (list.Step()) {
         for (int k = list.DisplayStart; k < list.DisplayEnd; ++k) {
-            const auto& r = A.roms[idx[k]];
+            ImVec2 p, end;
+            if (k < nUp) {   // lên thư mục cha
+                ImGui::PushID("##up");
+                bool click = listCard(draw, p, end);
+                drawFolder(p, true);
+                std::string up = parentRel(g_browse);
+                drawTexts(p, end, "Quay lại", up.empty() ? "roms" : "roms/" + up);
+                if (click) browseTo(up);
+                ImGui::PopID();
+                continue;
+            }
+            if (k < nUp + nFolders) {   // thư mục con
+                const FolderRow& f = g_folderRows[k - nUp];
+                ImGui::PushID(("D" + f.rel).c_str());
+                bool click = listCard(draw, p, end);
+                drawFolder(p, false);
+                drawTexts(p, end, f.name, f.count > 0 ? std::to_string(f.count) + " game" : "Trống");
+                draw->AddText(ImVec2(end.x - 18, p.y + 20), ui::col(ui::HEAD), "›");
+                if (click) browseTo(f.rel);
+                ImGui::PopID();
+                continue;
+            }
+            const auto& r = A.roms[idx[k - nUp - nFolders]];
             ImGui::PushID(r.file.c_str());
-            ImVec2 p = ImGui::GetCursorScreenPos();
-            float width = ImGui::GetContentRegionAvail().x;
-            ImVec2 end(p.x + width, p.y + 64);
-            bool click = ImGui::InvisibleButton("##game", ImVec2(width, 64));
-            bool hovered = ImGui::IsItemActive() && !g_touchScrolling;   // chỉ sáng lúc đang bấm (cảm ứng không có "rê chuột")
-            draw->AddRectFilled(p, end, ui::col(hovered ? ui::SURFACE : ui::BG), 14);
-            draw->AddRect(p, end, ui::col(ui::LINE), 14);
+            bool click = listCard(draw, p, end);
             gameIcon(draw, ImVec2(p.x + 10, p.y + 10), 44, r);
-            float tx = p.x + 64;
-            draw->PushClipRect(ImVec2(tx, p.y + 4), ImVec2(end.x - 24, end.y - 4), true);
-            std::string filename = baseName(r.file);
-            ImGui::RenderTextEllipsis(draw, ImVec2(tx, p.y + 10), ImVec2(end.x - 24, p.y + 32), end.x - 24, end.x - 24, filename.c_str(), nullptr, nullptr);
-            ImGui::PushFont(ui::fontSmall());
             std::string subtitle = r.pak ? "OpenBOR · Chơi một mình" : r.sys == SYS_NES ? "NES · Chơi một mình"
                                  : r.sys == SYS_SNES ? "SNES · Chơi một mình" : r.sys == SYS_PS1 ? "PS1 · Chơi một mình" : r.title;
-            ImGui::PushStyleColor(ImGuiCol_Text, ui::vcol(ui::SUB));
-            ImGui::RenderTextEllipsis(draw, ImVec2(tx, p.y + 36), ImVec2(end.x - 24, end.y - 4), end.x - 24, end.x - 24, subtitle.c_str(), nullptr, nullptr);
-            ImGui::PopStyleColor();
-            ImGui::PopFont();
-            draw->PopClipRect();
+            if (!r.dir.empty() && (!lib || A.search[0])) subtitle += "  ·  " + r.dir;   // danh sách phẳng: cho biết game nằm ở đâu
+            drawTexts(p, end, baseName(r.file), subtitle);
             draw->AddText(ImVec2(end.x - 18, p.y + 20), ui::col(ui::HEAD), "›");
-            if (click && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 64.f) {
+            if (click) {
                 *picked = r;
                 if (infoClicked) *infoClicked = true;
                 chosen = true;
@@ -1497,6 +1708,7 @@ static void uiGameInfo() {
     if (g_infoOpen) { ImGui::OpenPopup("Thông tin game"); g_infoOpen = false; g_ipsSel.clear();
 #ifdef FBA_IOS
         g_delArmed.clear();
+        ensureRootLinks(g_info);
 #endif
     }
 #ifdef FBA_IOS
@@ -1706,7 +1918,43 @@ static void uiLibrary() {
     ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 50));
     ImGui::Dummy(ImVec2(0, 0));
     ImGui::Dummy(ImVec2(0, 4));
-    countChip("ui/gamepad.png", std::to_string(A.roms.size()) + " GAME · roms");
+    refreshRomView("lib");
+    {   // dòng đường dẫn / số game
+        std::string where = A.search[0] ? "Kết quả tìm" : g_browse.empty() ? "roms" : "roms/" + g_browse;
+        size_t n = g_romIdx.size();
+        if (!A.search[0]) for (auto& f : g_folderRows) n += (size_t)f.count;   // cả game trong thư mục con
+        std::string t = A.search[0] || g_filterMode || !g_browse.empty() ? where + " · " + std::to_string(n) + " game" : std::to_string(A.roms.size()) + " GAME · roms";
+        if (g_filterMode) t += " · " + std::string(kCatName[g_filterMode]);
+        while (t.size() > 44 && (t[0] & 0x80) == 0) t = t.substr(1);   // đường dẫn dài: cắt đầu
+        countChip("ui/gamepad.png", t);
+    }
+    ImGui::Dummy(ImVec2(0, 2));
+    {   // lọc theo loại / sắp xếp
+        float half = (ImGui::GetContentRegionAvail().x - 8) / 2;
+        ImVec2 base = ImGui::GetCursorScreenPos();
+        std::string fl = std::string("Lọc: ") + kCatName[g_filterMode] + " ▾";
+        std::string st = std::string("Xếp: ") + kSortName[g_sortMode] + " ▾";
+        if ((g_filterMode ? ui::blue(fl.c_str(), ImVec2(half, 34)) : ui::soft(fl.c_str(), ImVec2(half, 34)))) { ImGui::OpenPopup("libFilter"); }
+        ImGui::SameLine(0, 8);
+        if (ui::soft(st.c_str(), ImVec2(half, 34))) ImGui::OpenPopup("libSort");
+        ImGui::SetNextWindowPos(ImVec2(base.x, base.y + 38), ImGuiCond_Always);
+        if (ImGui::BeginPopup("libFilter")) {
+            for (int c = 0; c < 7; ++c) {
+                if (c && g_catCount[c] == 0 && c != g_filterMode) continue;   // chỉ hiện loại đang có trong thư viện
+                std::string label = std::string(c == g_filterMode ? "✓ " : "    ") + kCatName[c] + "  (" + std::to_string(g_catCount[c]) + ")";
+                if (ImGui::Selectable(label.c_str(), c == g_filterMode, 0, ImVec2(250, 34))) { g_filterMode = c; libPrefsSave(); }
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::SetNextWindowPos(ImVec2(base.x + half * 2 + 8, base.y + 38), ImGuiCond_Always, ImVec2(1, 0));   // sát mép phải
+        if (ImGui::BeginPopup("libSort")) {
+            for (int c = 0; c < 5; ++c) {
+                std::string label = std::string(c == g_sortMode ? "✓ " : "    ") + kSortName[c];
+                if (ImGui::Selectable(label.c_str(), c == g_sortMode, 0, ImVec2(200, 34))) { g_sortMode = c; libPrefsSave(); }
+            }
+            ImGui::EndPopup();
+        }
+    }
     ImGui::Dummy(ImVec2(0, 4));
     RomEntry selected;
     bool info = false;
@@ -1803,7 +2051,7 @@ static void roomCard(const RoomItem& r, int i, float w) {
     if (r.locked) { ImGui::SameLine(0, 6); ui::badge("có mật khẩu", 0xFFE9B8, 0xB07A1E); }
     if (!r.names.empty()) { ImGui::PushFont(ui::fontSmall()); ui::textCol(ui::HEAD, "%s", r.names.c_str()); ImGui::PopFont(); }
     ImGui::EndGroup();
-    bool have = fileExists(joinPath(A.paths.romDir, r.game + ".zip"));
+    bool have = romOwned(r.game);
     float gh = std::max(48.f, ImGui::GetItemRectSize().y);
     float by = g0.y + std::max(0.f, (gh - 40) * .5f);
     ImGui::SetCursorPos(ImVec2(g0.x + cw - 206, by));

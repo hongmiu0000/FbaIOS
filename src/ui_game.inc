@@ -547,6 +547,9 @@ static void checkUpdate() {
 static std::vector<std::string> missingBios(bool& oldNeo) {
     std::vector<std::string> out;
     oldNeo = false;
+#ifdef FBA_IOS
+    ensureRootZip("neogeo.zip"); ensureRootZip("pgm.zip");   // BIOS đặt trong thư mục con: liên kết tạm ra thư mục gốc
+#endif
     std::string neo = joinPath(A.paths.romDir, "neogeo.zip");
     if (!fileExists(neo)) out.push_back("neogeo");
     else {
