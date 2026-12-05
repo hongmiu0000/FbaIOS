@@ -51,4 +51,4 @@
 
 ## Chữ / font iOS
 - Atlas font vẽ sẵn theo độ phân giải thật: `ui::setup(ren, dir, density)`, density = cạnh ngắn màn hình (px) / 430 (kẹp 1..3), gán vào `ImFontConfig::RasterizerDensity`. Trước đây atlas vẽ ở cỡ ảo rồi phóng ~2.7 lần trên iPhone => chữ mờ / thô.
-- iOS dùng `Quicksand-SemiBold.ttf` (weight 600, dựng từ bản variable bằng fontTools) cho chữ thường, `Quicksand-Bold.ttf` chỉ cho tiêu đề lớn (`fontBig`). PC vẫn dùng Bold cho tất cả.
+- Chữ dùng `Quicksand-Bold.ttf` cho mọi cỡ (anh thích chữ đậm, chắc chắn). Đã thử SemiBold (weight 600) nhưng bỏ; file `data/fonts/Quicksand-SemiBold.ttf` không còn dùng.

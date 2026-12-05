@@ -97,11 +97,7 @@ static float g_density = 1.f;   // điểm ảnh thật / điểm giao diện: n
 static void setupFonts() {
     ImGuiIO& io = ImGui::GetIO();
     std::string qb = fba::joinPath(fba::joinPath(g_data, "fonts"), "Quicksand-Bold.ttf");
-#ifdef FBA_IOS
-    std::string q = fba::joinPath(fba::joinPath(g_data, "fonts"), "Quicksand-SemiBold.ttf");   // chữ thường: nét vừa, đỡ "thô" hơn toàn chữ đậm
-#else
-    std::string q = qb;
-#endif
+    std::string q = qb;   // chữ đậm (Quicksand Bold) cho mọi cỡ: nhìn chắc chắn, rõ nét
     std::string dj = fba::joinPath(fba::joinPath(g_data, "fonts"), "DejaVuSans-Bold.ttf");
     static ImVector<ImWchar> main, sym;
     {
