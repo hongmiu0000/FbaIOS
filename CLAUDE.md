@@ -48,3 +48,7 @@
 - Bỏ công tắc phạm vi và bỏ tự lưu của bảng phím gộp. Chỉnh xong có 2 nút ngay đầu bảng: **Lưu cho game này** / **Lưu cho tất cả game**, kèm **Mặc định** (xoá hết) và **Hoàn tác** (về bộ lúc mở bảng, `A.comboOrig`).
 - Phím gộp: "game này" ghi `combo@<game>_i` + `combo_scope@<game>=1`; "tất cả" ghi `combo_i` và xoá `combo_scope@<game>` của game đang mở. Game khác có bộ riêng không bị đụng.
 - Vị trí phím ảo (bảng "Chỉnh phím ảo"): nút **Xong** đã thay bằng 2 nút lưu. "Game này" ghi `game@<game>_pad_layout_*` (`padOwnKey`), "tất cả" ghi `pad_layout_*` chung và xoá khoá riêng của game đang mở. Đọc bố cục: `padLayoutRead()` (ưu tiên khoá riêng).
+
+## Chữ / font iOS
+- Atlas font vẽ sẵn theo độ phân giải thật: `ui::setup(ren, dir, density)`, density = cạnh ngắn màn hình (px) / 430 (kẹp 1..3), gán vào `ImFontConfig::RasterizerDensity`. Trước đây atlas vẽ ở cỡ ảo rồi phóng ~2.7 lần trên iPhone => chữ mờ / thô.
+- iOS dùng `Quicksand-SemiBold.ttf` (weight 600, dựng từ bản variable bằng fontTools) cho chữ thường, `Quicksand-Bold.ttf` chỉ cho tiêu đề lớn (`fontBig`). PC vẫn dùng Bold cho tất cả.

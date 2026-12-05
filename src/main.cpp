@@ -3398,7 +3398,14 @@ int main(int, char**) {
             ui::freeImage(px);
         }
     }
-    ui::setup(ren, joinPath(A.base, "data"));
+    float fontDensity = 1.f;
+#ifdef FBA_IOS
+    {   // chữ vẽ sẵn đúng độ phân giải thật (dọc: ~ cạnh ngắn / 430 điểm ảo) thay vì vẽ nhỏ rồi phóng to => hết mờ / thô
+        int ow = 0, oh = 0; SDL_GetRendererOutputSize(ren, &ow, &oh);
+        fontDensity = std::min(ow, oh) / 430.f;
+    }
+#endif
+    ui::setup(ren, joinPath(A.base, "data"), fontDensity);
 #ifdef FBA_IOS
     g_ren = ren;
     padReloadSkin();

@@ -23,7 +23,7 @@ enum : uint32_t {
 ImU32 col(uint32_t rgb, int a = 255);
 ImVec4 vcol(uint32_t rgb, float a = 1.f);
 
-void setup(SDL_Renderer* r, const std::string& dataDir);   // style + font (gọi trước khi backend tạo texture font)
+void setup(SDL_Renderer* r, const std::string& dataDir, float density = 1.f);   // style + font (gọi trước khi backend tạo texture font)
 ImFont* fontBig();     // 26 px — tiêu đề
 ImFont* fontSmall();   // 15 px — chữ phụ
 

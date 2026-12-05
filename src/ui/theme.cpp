@@ -92,9 +92,16 @@ static ImFont* addFontData(const std::string& path, float px, ImFontConfig cfg, 
     return ImGui::GetIO().Fonts->AddFontFromMemoryTTF((void*)keep.back().data(), (int)keep.back().size(), px, &cfg, ranges);
 }
 
+static float g_density = 1.f;   // điểm ảnh thật / điểm giao diện: nét chữ vẽ đúng độ phân giải màn hình (Retina)
+
 static void setupFonts() {
     ImGuiIO& io = ImGui::GetIO();
-    std::string q = fba::joinPath(fba::joinPath(g_data, "fonts"), "Quicksand-Bold.ttf");
+    std::string qb = fba::joinPath(fba::joinPath(g_data, "fonts"), "Quicksand-Bold.ttf");
+#ifdef FBA_IOS
+    std::string q = fba::joinPath(fba::joinPath(g_data, "fonts"), "Quicksand-SemiBold.ttf");   // chữ thường: nét vừa, đỡ "thô" hơn toàn chữ đậm
+#else
+    std::string q = qb;
+#endif
     std::string dj = fba::joinPath(fba::joinPath(g_data, "fonts"), "DejaVuSans-Bold.ttf");
     static ImVector<ImWchar> main, sym;
     {
@@ -109,9 +116,11 @@ static void setupFonts() {
         b.AddRanges(r);
         b.BuildRanges(&sym);
     }
-    auto add = [&](float px) -> ImFont* {
+    auto add = [&](float px, bool bold = false) -> ImFont* {
         ImFont* f = nullptr;
-        f = addFontData(q, px, ImFontConfig(), main.Data);
+        ImFontConfig mc; mc.RasterizerDensity = g_density; mc.OversampleH = g_density > 1.5f ? 1 : 2; mc.OversampleV = 1;
+        f = addFontData(bold ? qb : q, px, mc, main.Data);
+        if (!f && bold) f = addFontData(q, px, mc, main.Data);
         if (!f) {
             const char* cands[] = {
 #ifdef _WIN32
@@ -125,18 +134,19 @@ static void setupFonts() {
         if (!f) return io.Fonts->AddFontDefault();
         {   // ký tự mũi tên / ký hiệu Quicksand không có
             ImFontConfig cfg;
-            cfg.MergeMode = true;
+            cfg.MergeMode = true; cfg.RasterizerDensity = g_density; cfg.OversampleH = g_density > 1.5f ? 1 : 2; cfg.OversampleV = 1;
             cfg.GlyphOffset = ImVec2(0, px * 0.04f);
             addFontData(dj, px * 0.92f, cfg, sym.Data);
         }
         return f;
     };
     add(18.5f);   // font chính (đầu tiên = mặc định)
-    g_big = add(27.f);
+    g_big = add(27.f, true);
     g_small = add(15.5f);
 }
 
-void setup(SDL_Renderer* r, const std::string& dataDir) {
+void setup(SDL_Renderer* r, const std::string& dataDir, float density) {
+    g_density = std::max(1.f, std::min(3.f, density));
     g_ren = r;
     g_data = dataDir;
     setupStyle();
