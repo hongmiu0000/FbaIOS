@@ -339,6 +339,9 @@ static void saveKeys() {
 /** Nạp lại phím gộp + macro theo game đang chơi. */
 static void reloadGameKeys() {
     A.combos = loadCombos(A.cfg, A.game.set());
+#ifdef FBA_IOS
+    for (auto& c : A.combos) c &= ~(1u << B_START);   // iPhone: phím gộp không có Start
+#endif
     A.macros = loadMacros(A.cfg, activeMacroProject(A.cfg, A.game.set()));
 }
 
@@ -2110,10 +2113,18 @@ static void uiCombo() {
     bool before = A.comboScopeGame;
     scopeChips(A.comboScopeGame, "Tất cả game");
     // đổi phạm vi: riêng game => bộ riêng đang có (chưa có thì bắt đầu từ bộ đang sửa); tất cả game => bộ chung
-    if (before != A.comboScopeGame)
+    bool comboChanged = false;
+    if (before != A.comboScopeGame) {
         A.comboEdit = A.comboScopeGame ? (comboPerGame(A.cfg, A.game.set()) ? loadCombosScope(A.cfg, A.game.set(), true) : A.comboEdit)
                                        : loadCombosScope(A.cfg, A.game.set(), false);
+        comboChanged = true;
+    }
     if (A.comboEdit.size() < COMBO_SLOTS) A.comboEdit.resize(COMBO_SLOTS);
+#ifdef FBA_IOS
+    for (auto& c : A.comboEdit) c &= ~(1u << B_START);   // iPhone: không gộp với Start
+    // màn hẹp (dọc): các nút A–F xuống hàng dưới để không bị cắt
+    const bool narrow = ImGui::GetContentRegionAvail().x < 500;
+#endif
     auto names = A.game.fireNames();
     ImGui::Dummy(ImVec2(0, 2));
     for (int i = 0; i < COMBO_SLOTS; ++i) {
@@ -2128,31 +2139,47 @@ static void uiCombo() {
 #else
         ImGui::PushFont(ui::fontSmall()); ui::textCol(ui::SUB, "phím %s", A.comboKeys[i] > 0 ? SDL_GetScancodeName((SDL_Scancode)A.comboKeys[i]) : "chưa gán"); ImGui::PopFont();
 #endif
-        float x = c0.x + 190;
-        for (int f = 0; f <= 6; ++f) {
+        float x = c0.x + 190, chipY = c0.y, chipGap = 6.f, chipW = 44.f, startW = 70.f;
+#ifdef FBA_IOS
+        if (narrow) { x = c0.x; chipY = c0.y + 38; chipGap = 5.f; chipW = 40.f; }
+#endif
+#ifdef FBA_IOS
+        const int chipN = 5;   // A–F (không có Start)
+#else
+        const int chipN = 6;
+#endif
+        for (int f = 0; f <= chipN; ++f) {
             uint32_t bit = f < 6 ? 1u << (B_A + f) : 1u << B_START;
             bool on = A.comboEdit[i] & bit;
             ImGui::PushID(f);
-            ImGui::SetCursorPos(ImVec2(x, c0.y));
-            float bw = f < 6 ? 44.f : 70.f;
-            if (ui::chip(f < 6 ? FIRE_LABELS[f] : "Start", on, ImVec2(bw, 32))) A.comboEdit[i] ^= bit;
+            ImGui::SetCursorPos(ImVec2(x, chipY));
+            float bw = f < 6 ? chipW : startW;
+            if (ui::chip(f < 6 ? FIRE_LABELS[f] : "Start", on, ImVec2(bw, 32))) { A.comboEdit[i] ^= bit; comboChanged = true; }
             if (f < 6 && f < (int)names.size() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", names[f].c_str());
             ImGui::PopID();
-            x += bw + 6;
+            x += bw + chipGap;
         }
         ui::endCard();
         ImGui::PopID();
     }
+#ifdef FBA_IOS
+    // iPhone: tự lưu ngay khi chạm chọn nút (nút Lưu nằm cuối danh sách, dễ bị bỏ sót => gộp xong không thấy nút)
+    if (comboChanged) {
+        saveCombos(A.cfg, A.game.set(), A.comboScopeGame, A.comboEdit);
+        reloadGameKeys();
+    }
+#else
     if (ui::orange("Lưu phím gộp", ImVec2(170, 40))) {
         saveCombos(A.cfg, A.game.set(), A.comboScopeGame, A.comboEdit);
         reloadGameKeys();
         toast(A.comboScopeGame ? "Đã lưu phím gộp cho riêng game này" : "Đã lưu phím gộp cho tất cả game");
     }
+#endif
 #ifndef FBA_IOS
     ImGui::SameLine(0, 12);
     if (ui::soft("Đổi phím bấm", ImVec2(150, 40))) openPanel(P_KEYS);
 #else
-    ui::subText("Mỗi ô có nút được chọn => thêm 1 nút gộp trên phím ảo (dời / đổi cỡ trong \"Chỉnh phím ảo\").");
+    ui::subText("Tự động lưu. Mỗi ô có nút được chọn => thêm 1 nút gộp trên phím ảo (dời / đổi cỡ trong \"Chỉnh phím ảo\"). Bấm Xong rồi Chơi tiếp để thấy nút.");
 #endif
 }
 
