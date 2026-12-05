@@ -122,6 +122,7 @@ struct App {
     // menu trong game
     bool showCombo = false, showMacro = false;
     bool comboScopeGame = false;
+    std::vector<uint32_t> comboOrig;   // bộ phím gộp lúc mở bảng (nút Hoàn tác)
     std::vector<uint32_t> comboEdit;
     std::string macroProj;       // "" = danh sách dự án
     int macroEditIdx = -2;       // -2 = không sửa, -1 = macro mới
@@ -194,6 +195,11 @@ static std::string padLayoutKeyFor(bool port) {
     std::string k = padLayoutKey();
     return port ? k + "_port" : k;
 }
+/** Khoá bố cục phím ảo RIÊNG của game đang chơi (có thì game dùng bộ riêng, "lưu cho tất cả game" không đè lên). */
+static std::string padOwnKey(bool port) { return "game@" + A.game.set() + "_" + padLayoutKeyFor(port); }
+static bool padLayoutIsOwn(bool port) { return !A.game.set().empty() && !A.cfg.get(padOwnKey(port)).empty(); }
+/** Bố cục đang có hiệu lực: bộ riêng của game nếu có, không thì bộ chung. */
+static std::string padLayoutRead(bool port) { return A.cfg.get(padLayoutIsOwn(port) ? padOwnKey(port) : padLayoutKeyFor(port)); }
 static bool g_padDirty = true;          // cần sắp xếp lại phím (vào game / xoay / đổi cỡ)
 /** Hướng màn hình khi chơi (giống Android Prefs.orientation): 0 tự xoay, 1 ngang (mặc định), 2 dọc. Ngoài game luôn dọc. */
 static int g_gameOrient = 1;
@@ -2604,7 +2610,7 @@ static void openPanel(Panel p) {
     if (p == P_CHEAT) A.showCheat = true;
     if (p == P_KEYS) g_showKeys = true;
     if (p == P_TURBO) g_showTurbo = true;
-    if (p == P_COMBO) { A.showCombo = true; A.comboScopeGame = comboPerGame(A.cfg, A.game.set()); A.comboEdit = loadCombos(A.cfg, A.game.set()); }
+    if (p == P_COMBO) { A.showCombo = true; A.comboEdit = loadCombos(A.cfg, A.game.set()); A.comboOrig = A.comboEdit; }
     if (p == P_MACRO) { A.showMacro = true; A.macroProj.clear(); A.macroEditIdx = -2; A.newProject = false; }
 }
 
@@ -2619,19 +2625,31 @@ static void scopeChips(bool& perGame, const char* allLabel) {
 }
 
 static void uiCombo() {
-    ui::textCol(ui::SUB, "Áp dụng cho:");
-    bool before = A.comboScopeGame;
-    scopeChips(A.comboScopeGame, "Tất cả game");
-    // đổi phạm vi: riêng game => bộ riêng đang có (chưa có thì bắt đầu từ bộ đang sửa); tất cả game => bộ chung
-    bool comboChanged = false;
-    if (before != A.comboScopeGame) {
-        A.comboEdit = A.comboScopeGame ? (comboPerGame(A.cfg, A.game.set()) ? loadCombosScope(A.cfg, A.game.set(), true) : A.comboEdit)
-                                       : loadCombosScope(A.cfg, A.game.set(), false);
-        comboChanged = true;
-    }
     if (A.comboEdit.size() < COMBO_SLOTS) A.comboEdit.resize(COMBO_SLOTS);
+    if (A.comboOrig.size() < COMBO_SLOTS) A.comboOrig.resize(COMBO_SLOTS);
+    bool comboChanged = false;
+    ui::textCol(ui::HEAD, "%s", A.game.set().c_str());
+    ui::subText(comboPerGame(A.cfg, A.game.set()) ? "Game này đang dùng bộ phím gộp riêng." : "Game này đang dùng bộ phím gộp chung cho mọi game.");
+    {   // chỉnh xong => chọn lưu cho riêng game này hoặc cho tất cả game (đặt ngay trên đầu để luôn thấy)
+        float avail = ImGui::GetContentRegionAvail().x;
+        int saveAs = -1;   // 1 = riêng game này, 0 = tất cả game
+        if (ui::orange("Lưu cho game này", ImVec2(avail, 40))) saveAs = 1;
+        if (ui::orange("Lưu cho tất cả game", ImVec2(avail, 40))) saveAs = 0;
+        if (saveAs >= 0) {
+            saveCombos(A.cfg, A.game.set(), saveAs == 1, A.comboEdit);
+            reloadGameKeys();
+            A.comboOrig = A.comboEdit;
+            A.showCombo = false; A.waitKey = -1;   // lưu xong tự đóng bảng
+            toast(saveAs == 1 ? "Đã lưu phím gộp cho riêng game này" : "Đã lưu phím gộp cho tất cả game");
+        }
+        float hw = (avail - 8) / 2;
+        if (ui::soft("Mặc định", ImVec2(avail, 36))) { for (auto& c : A.comboEdit) c = 0; }
+        if (A.comboEdit != A.comboOrig) ui::subText("Có thay đổi chưa lưu.");
+    }
+
 #ifdef FBA_IOS
     for (auto& c : A.comboEdit) c &= ~(1u << B_START);   // iPhone: không gộp với Start
+    for (auto& c : A.comboOrig) c &= ~(1u << B_START);
     // màn hẹp (dọc): các nút A–F xuống hàng dưới để không bị cắt
     const bool narrow = ImGui::GetContentRegionAvail().x < 500;
 #endif
@@ -2672,24 +2690,11 @@ static void uiCombo() {
         ui::endCard();
         ImGui::PopID();
     }
-#ifdef FBA_IOS
-    // iPhone: tự lưu ngay khi chạm chọn nút (nút Lưu nằm cuối danh sách, dễ bị bỏ sót => gộp xong không thấy nút)
-    if (comboChanged) {
-        saveCombos(A.cfg, A.game.set(), A.comboScopeGame, A.comboEdit);
-        reloadGameKeys();
-    }
-#else
-    if (ui::orange("Lưu phím gộp", ImVec2(170, 40))) {
-        saveCombos(A.cfg, A.game.set(), A.comboScopeGame, A.comboEdit);
-        reloadGameKeys();
-        toast(A.comboScopeGame ? "Đã lưu phím gộp cho riêng game này" : "Đã lưu phím gộp cho tất cả game");
-    }
-#endif
+    (void)comboChanged;
 #ifndef FBA_IOS
-    ImGui::SameLine(0, 12);
     if (ui::soft("Đổi phím bấm", ImVec2(150, 40))) openPanel(P_KEYS);
 #else
-    ui::subText("Tự động lưu. Mỗi ô có nút được chọn => thêm 1 nút gộp trên phím ảo (dời / đổi cỡ trong \"Chỉnh phím ảo\"). Bấm Xong rồi Chơi tiếp để thấy nút.");
+    ui::subText("Mỗi ô có nút được chọn => thêm 1 nút gộp trên phím ảo (dời / đổi cỡ trong \"Chỉnh phím ảo\"). Bấm một trong hai nút Lưu, rồi Chơi tiếp để thấy nút.");
 #endif
 }
 
@@ -3048,15 +3053,17 @@ static void uiGameOverlay(int W, int H, float top) {
             ImGui::AlignTextToFramePadding();
             ui::textCol(ui::HEAD, "%s", title);
             ImGui::PopFont();
+            if (A.showCombo) { ImGui::SameLine(cw - 70); if (ui::soft("Hủy", ImVec2(70, 32))) close(); }   // thoát không lưu
             ImGui::Dummy(ImVec2(0, 2));
-            ImGui::BeginChild("##ppbody", ImVec2(0, ImGui::GetContentRegionAvail().y - 52), 0);
+            const bool comboOnly = A.showCombo;   // bảng phím gộp: lưu xong tự đóng, không cần nút Xong
+            ImGui::BeginChild("##ppbody", ImVec2(0, ImGui::GetContentRegionAvail().y - (comboOnly ? 0 : 52)), 0);
             if (A.showCombo) uiCombo();
             if (A.showMacro) uiMacro();
             if (A.showDip || A.showCheat) optionList(A.showDip ? coreOptPrefix() : "fbneo-cheat-", A.showCheat);
             if (g_showKeys) keysCards(ImGui::GetContentRegionAvail().x - 4);
             if (g_showTurbo) uiTurboPanel();
             ImGui::EndChild();
-            if (ui::orange("Xong", ImVec2(cw, 44))) close();
+            if (!comboOnly && ui::orange("Xong", ImVec2(cw, 44))) close();
             if (!(A.showCombo || A.showMacro || A.showDip || A.showCheat || g_showKeys || g_showTurbo) || !A.menuOpen) ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         } else ImGui::PopStyleVar();
@@ -3664,13 +3671,19 @@ int main(int, char**) {
                     if (g_pad.undoCount() == 0) ImGui::EndDisabled();
                     ImGui::SameLine(0, 8);
                     if (ui::soft("Mặc định", ImVec2(bw, 38))) g_pad.resetLayout();
-                    if (ui::orange("Xong", ImVec2(cw, 40))) {
-                        A.cfg.set(padLayoutKeyFor(portrait()), g_pad.save());
+                    ui::subText(padLayoutIsOwn(portrait()) ? "Game này đang dùng bố cục riêng." : "Game này đang dùng bố cục chung.");
+                    int saveAs = -1;   // 1 = riêng game này, 0 = tất cả game
+                    if (ui::orange("Lưu cho game này", ImVec2(cw, 40))) saveAs = 1;
+                    if (ui::orange("Lưu cho tất cả game", ImVec2(cw, 40))) saveAs = 0;
+                    if (saveAs >= 0 && !A.game.set().empty()) {
+                        // riêng game: ghi nhớ bộ riêng (lần "lưu cho tất cả" sau này không đụng tới); tất cả: bộ chung, game này bỏ bộ riêng để dùng bộ vừa lưu
+                        if (saveAs == 1) A.cfg.set(padOwnKey(portrait()), g_pad.save());
+                        else { A.cfg.set(padLayoutKeyFor(portrait()), g_pad.save()); A.cfg.kv.erase(padOwnKey(portrait())); }
                         A.cfg.save();
                         g_pad.setEditing(false);
                         if (pausedEdit && !A.game.netActive()) Engine::get().setPaused(false);
                         pausedEdit = false;
-                        toast("Đã lưu vị trí phím ảo");
+                        toast(saveAs == 1 ? "Đã lưu vị trí phím ảo cho riêng game này" : "Đã lưu vị trí phím ảo cho tất cả game");
                     }
                 }
                 ImGui::End();
@@ -3784,7 +3797,7 @@ int main(int, char**) {
                 lastVB = g_videoBottomPx;
                 g_pad.setPortraitTop(ph > pw ? g_videoBottomPx : 0);
                 int fire = A.game.fireCount() > 0 ? A.game.fireCount() : 4;
-                if (!g_pad.editing()) g_pad.load(A.cfg.get(padLayoutKeyFor(ph > pw)));   // vị trí đã chỉnh (theo số nút bắn / OpenBOR)
+                if (!g_pad.editing()) g_pad.load(padLayoutRead(ph > pw));   // vị trí đã chỉnh (theo số nút bắn / OpenBOR)
                 if (A.game.consoleSys() == SYS_NES) {
                     g_pad.setFireImages({"BUTTON_B", "BUTTON_A", "BUTTON_TB", "BUTTON_TA"});
                     g_pad.setFireLabels({"B", "A", "TB", "TA"});

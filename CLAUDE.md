@@ -43,3 +43,8 @@
 - **Game arcade (zip FBNeo) nằm ở thư mục con vẫn chơi được**: lõi / RomData / tải ROM đều tìm zip ngay trong roms gốc, nên khi chơi / tạo phòng / vào phòng / mở thẻ game, app đặt **liên kết tượng trưng tạm** (`ensureRootLinks`, đường dẫn tuyệt đối) ở roms gốc trỏ tới zip + game gốc + BIOS (tra bằng `g_zipIndex`). Liên kết bị dọn khi thoát game, khi quét lại (`clearRootLinks`) và **không bao giờ hiện thành game** (`scanRoms` bỏ qua liên kết). Đừng gọi hàm tìm zip kiểu `joinPath(romDir, set + ".zip")` để kiểm tra "đã có ROM" => dùng `romOwned()`.
 - **Lọc** (Tất cả / Arcade / Hack-đổi tên / OpenBOR / NES / SNES / PS1, chỉ hiện loại đang có) và **sắp xếp** (Tên A→Z / Z→A / Mới nhất / Cũ nhất / Dung lượng), lưu trong cấu hình (`lib_filter`, `lib_sort`). Gõ chữ tìm => tìm trong mọi thư mục (danh sách phẳng, có ghi thư mục chứa game). Màn tạo phòng: danh sách phẳng, chỉ game arcade.
 - Dựng danh sách ở `refreshRomView()` (có cache theo khoá thư mục|tìm|lọc|xếp), vẽ ở `romGrid()`.
+
+## Lưu phím gộp / vị trí phím ảo: "cho game này" hoặc "cho tất cả game" (12/2026)
+- Bỏ công tắc phạm vi và bỏ tự lưu của bảng phím gộp. Chỉnh xong có 2 nút ngay đầu bảng: **Lưu cho game này** / **Lưu cho tất cả game**, kèm **Mặc định** (xoá hết) và **Hoàn tác** (về bộ lúc mở bảng, `A.comboOrig`).
+- Phím gộp: "game này" ghi `combo@<game>_i` + `combo_scope@<game>=1`; "tất cả" ghi `combo_i` và xoá `combo_scope@<game>` của game đang mở. Game khác có bộ riêng không bị đụng.
+- Vị trí phím ảo (bảng "Chỉnh phím ảo"): nút **Xong** đã thay bằng 2 nút lưu. "Game này" ghi `game@<game>_pad_layout_*` (`padOwnKey`), "tất cả" ghi `pad_layout_*` chung và xoá khoá riêng của game đang mở. Đọc bố cục: `padLayoutRead()` (ưu tiên khoá riêng).
