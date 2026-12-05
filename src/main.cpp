@@ -259,64 +259,78 @@ static void drawPreview(ImDrawList* dl, ImTextureID tex, int tw, int th, ImVec2 
     ImVec2 o(a.x + (bw - tw * s) * .5f, a.y + (bh - th * s) * .5f);
     dl->AddImage(tex, o, ImVec2(o.x + tw * s, o.y + th * s));
 }
+// Ngón tay đầu tiên (toạ độ thực, giao diện ảo): chuột giả lập của SDL chỉ có số nguyên (điểm màn hình) nên vuốt bị giật từng nấc.
+static bool g_fingerDown = false;
+static float g_fingerY = 0.f;
+static SDL_FingerID g_fingerId = 0;
+static bool g_touchScrolling = false;   // đang vuốt / đang trượt quán tính (không tô sáng hàng dưới ngón tay)
+
 /**
- * Vuốt để cuộn (ImGui chỉ cuộn bằng con lăn chuột): kéo dọc quá 6 điểm => cuộn cửa sổ dưới ngón tay, huỷ nút đang bấm.
- * Thả tay lúc đang vuốt nhanh => trượt tiếp theo quán tính rồi tắt dần (như cuộn của iOS); chạm lại để dừng (chạm dừng không bấm nhầm vào game).
+ * Vuốt để cuộn (ImGui chỉ cuộn bằng con lăn chuột), giống cuộn của iOS:
+ *  - kéo dọc quá 3 điểm => danh sách bám theo ngón tay (vị trí tuyệt đối, tính từ lúc chạm), huỷ nút đang bấm;
+ *  - thả tay lúc đang vuốt nhanh => trượt tiếp theo quán tính rồi tắt dần;
+ *  - chạm lúc đang trượt => dừng ngay; chạm đó không bấm nhầm vào game, nhưng kéo tiếp vẫn cuộn bình thường.
  */
 static void touchScroll() {
     ImGuiIO& io = ImGui::GetIO();
     ImGuiContext& g = *GImGui;
-    static bool dragging = false;
-    static ImGuiWindow* win = nullptr;     // cửa sổ dưới ngón tay lúc bắt đầu chạm
-    static ImGuiWindow* last = nullptr;    // cửa sổ cuộn được đang vuốt
-    static ImGuiWindow* coast = nullptr;   // cửa sổ đang trượt theo quán tính
-    static float vel = 0.f;                // điểm / giây (dương = cuộn xuống)
-    static bool swallow = false;           // lần chạm này chỉ để dừng quán tính: không cho bấm vào nút bên dưới
-    const float dt = std::max(io.DeltaTime, 1.f / 240.f);
+    static bool dragging = false, stopTap = false;
+    static ImGuiWindow* win = nullptr;      // cửa sổ dưới ngón tay lúc chạm
+    static ImGuiWindow* target = nullptr;   // cửa sổ cuộn được đang vuốt
+    static ImGuiWindow* coast = nullptr;    // cửa sổ đang trượt quán tính
+    static float startX = 0, startY = 0, anchorScroll = 0, vel = 0;   // vel: điểm / giây, dương = cuộn xuống
+    struct Sample { double t; float y; };
+    static Sample hist[10];
+    static int hn = 0;
+    const double tnow = SDL_GetTicks64() / 1000.0;
+    const float dt = std::max(1.f / 240.f, std::min(io.DeltaTime, 1.f / 20.f));
     const bool down = io.MouseDown[0];
-    const bool clicked = io.MouseClicked[0];
-    if (swallow) {   // giấu lần chạm khỏi ImGui tới khi thả tay
-        io.MouseDown[0] = false; io.MouseClicked[0] = false; io.MouseReleased[0] = false;
-        if (!down) swallow = false;
-        return;
-    }
-    if (!down) {
-        if (dragging && !coast && last && std::fabs(vel) > 150.f) coast = last;
-        dragging = false; win = nullptr;
+    const float y = g_fingerDown ? g_fingerY : io.MousePos.y;
+    if (down) {
+        if (io.MouseClicked[0]) {
+            stopTap = coast != nullptr && std::fabs(vel) > 40.f;
+            coast = nullptr; vel = 0; dragging = false; target = nullptr; hn = 0;
+            win = g.HoveredWindow; startX = io.MousePos.x; startY = y;
+        } else if (stopTap && !dragging && g.ActiveId) ImGui::ClearActiveID();   // chạm để dừng: không cho bấm nút bên dưới
+        if (win) {
+            if (hn == 10) { for (int k = 1; k < 10; ++k) hist[k - 1] = hist[k]; hn = 9; }
+            hist[hn++] = {tnow, y};
+            if (!dragging) {
+                float dy = y - startY, dx = io.MousePos.x - startX;
+                if (std::fabs(dy) > 3.f && std::fabs(dy) > std::fabs(dx)) {
+                    ImGuiWindow* w = win;
+                    while (w && w->ScrollMax.y <= 0 && (w->Flags & ImGuiWindowFlags_ChildWindow)) w = w->ParentWindow;
+                    if (w && w->ScrollMax.y > 0) { dragging = true; target = w; anchorScroll = w->Scroll.y; }
+                }
+            }
+            if (dragging) {
+                ImGui::SetScrollY(target, std::max(0.f, std::min(target->ScrollMax.y, anchorScroll - (y - startY))));
+                if (g.ActiveId) ImGui::ClearActiveID();
+            }
+        }
+    } else {
+        if (dragging && target) {   // thả tay: vận tốc trong ~100 ms cuối (tay đã dừng thì không trượt)
+            float v = 0;
+            int a = hn - 1;
+            while (a > 0 && hist[hn - 1].t - hist[a - 1].t <= 0.10) --a;
+            if (hn >= 2 && hist[hn - 1].t - hist[a].t > 0.02 && tnow - hist[hn - 1].t < 0.08)
+                v = -(hist[hn - 1].y - hist[a].y) / (float)(hist[hn - 1].t - hist[a].t);
+            if (std::fabs(v) > 250.f) { coast = target; vel = std::max(-6000.f, std::min(6000.f, v)); }
+        }
+        dragging = false; win = nullptr; target = nullptr; stopTap = false; hn = 0;
         if (coast) {
-            if (std::fabs(vel) < 30.f || coast->ScrollMax.y <= 0) { coast = nullptr; vel = 0; }
+            if (std::fabs(vel) < 25.f || coast->ScrollMax.y <= 0) { coast = nullptr; vel = 0; }
             else {
                 float ny = std::max(0.f, std::min(coast->ScrollMax.y, coast->Scroll.y + vel * dt));
                 ImGui::SetScrollY(coast, ny);
                 if (ny <= 0 || ny >= coast->ScrollMax.y) { coast = nullptr; vel = 0; }
-                else vel *= std::exp(-dt * 3.0f);   // tắt dần
+                else vel *= std::exp(-dt * 3.2f);   // tắt dần
             }
         }
-        return;
     }
-    if (clicked) {
-        if (coast && std::fabs(vel) > 60.f) {   // chạm để dừng đang trượt
-            coast = nullptr; vel = 0; swallow = true; win = nullptr; dragging = false;
-            io.MouseDown[0] = false; io.MouseClicked[0] = false;
-            return;
-        }
-        coast = nullptr; vel = 0;
-        win = g.HoveredWindow; dragging = false; last = nullptr;
-        return;
-    }
-    if (!win) return;
-    ImVec2 dd = ImGui::GetMouseDragDelta(0, 0.f);
-    if (!dragging && std::fabs(dd.y) > 6 && std::fabs(dd.y) > std::fabs(dd.x)) dragging = true;
-    if (!dragging) return;
-    ImGuiWindow* w = win;
-    while (w && w->ScrollMax.y <= 0 && (w->Flags & ImGuiWindowFlags_ChildWindow)) w = w->ParentWindow;
-    if (!w || w->ScrollMax.y <= 0) return;
-    float dy = io.MouseDelta.y;
-    ImGui::SetScrollY(w, std::max(0.f, std::min(w->ScrollMax.y, w->Scroll.y - dy)));
-    last = w;
-    vel = vel * 0.55f + (-dy / dt) * 0.45f;   // vận tốc làm mượt (thả tay là biết vuốt nhanh hay chậm)
-    if (g.ActiveId) ImGui::ClearActiveID();
+    g_touchScrolling = dragging || coast != nullptr;
 }
+
 static void padReloadSkin() { if (g_ren) g_pad.loadSkin(g_ren, padSkinDirs()); g_padDirty = true; }
 static void padSaveCfg() {
     A.cfg.set("pad_alpha", std::to_string((int)std::lround(g_padAlpha * 100)));
@@ -1110,7 +1124,7 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
             float width = ImGui::GetContentRegionAvail().x;
             ImVec2 end(p.x + width, p.y + 64);
             bool click = ImGui::InvisibleButton("##game", ImVec2(width, 64));
-            bool hovered = ImGui::IsItemHovered();
+            bool hovered = ImGui::IsItemActive() && !g_touchScrolling;   // chỉ sáng lúc đang bấm (cảm ứng không có "rê chuột")
             draw->AddRectFilled(p, end, ui::col(hovered ? ui::SURFACE : ui::BG), 14);
             draw->AddRect(p, end, ui::col(ui::LINE), 14);
             gameIcon(draw, ImVec2(p.x + 10, p.y + 10), 44, r);
@@ -3172,6 +3186,8 @@ int main(int, char**) {
             if (ev.type == SDL_FINGERDOWN || ev.type == SDL_FINGERMOTION || ev.type == SDL_FINGERUP) {
                 ImVec2 ds = ImGui::GetIO().DisplaySize;
                 float vx = ev.tfinger.x * ds.x, vy = ev.tfinger.y * ds.y;
+                if (ev.type == SDL_FINGERDOWN && !g_fingerDown) { g_fingerDown = true; g_fingerId = ev.tfinger.fingerId; }
+                if (g_fingerDown && ev.tfinger.fingerId == g_fingerId) { g_fingerY = vy; if (ev.type == SDL_FINGERUP) g_fingerDown = false; }
                 bool onPanel = g_pad.editing() && vx >= g_editPanel.x && vx <= g_editPanel.z && vy >= g_editPanel.y && vy <= g_editPanel.w;
                 if (padLive && !(onPanel && ev.type == SDL_FINGERDOWN)) g_pad.handle(ev);
                 continue;   // ImGui nhận chạm qua chuột giả lập của SDL
@@ -3286,6 +3302,11 @@ int main(int, char**) {
         ImGui::NewFrame();
 #ifdef FBA_IOS
         touchScroll();
+        {   // thả tay xong: đưa con trỏ ảo ra ngoài màn hình (khung sau), để cảm ứng không bị "rê chuột" làm sáng nút / hàng ở vị trí cũ
+            static bool leavePending = false;
+            if (leavePending) { ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX); leavePending = false; }
+            if (ImGui::GetIO().MouseReleased[0]) leavePending = true;
+        }
 #endif
         int W, H;
         SDL_GetRendererOutputSize(ren, &W, &H);
