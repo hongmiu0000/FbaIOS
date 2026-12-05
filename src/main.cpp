@@ -63,6 +63,7 @@ using namespace fba;
 
 #ifdef FBA_IOS
 static const char* APP_VERSION = "1.0.0";   // bản iOS đánh số riêng
+static const char* APP_NAME = "iFba Online";      // tên hiển thị của bản iOS
 #else
 static const char* APP_VERSION = "1.0.2";
 #endif
@@ -845,7 +846,7 @@ static bool header(const char* title, bool back, const std::function<void()>& ri
     ImGui::SetCursorScreenPos(ImVec2(p.x + 14, p.y + 13));
     if (back) { pressed = ui::headButton("##back", ui::icon("ui/back.png"), "Quay lại", 42); ImGui::SameLine(0, 10); }
 #ifdef FBA_IOS
-    bool compactLibrary = !back && !strcmp(title, "FBA Online") && w < 430;
+    bool compactLibrary = !back && !strcmp(title, APP_NAME) && w < 430;
     if (!compactLibrary)
 #endif
     if (auto lg = ui::icon("ui/logo.png")) { ImGui::Image(lg, ImVec2(44, 44)); ImGui::SameLine(0, 12); }
@@ -922,7 +923,7 @@ static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* 
     if (idx.empty()) {
         ImGui::Dummy(ImVec2(0, 20));
 #ifdef FBA_IOS
-        ui::subText(A.roms.empty() ? "Chưa có game. Chép file .zip / .pak / .nes / .sfc / đĩa PS1 (.cue + .bin, .chd, .pbp) vào Tệp → Trên iPhone → FBA Online → roms, rồi bấm làm mới."
+        ui::subText(A.roms.empty() ? "Chưa có game. Chép file .zip / .pak / .nes / .sfc / đĩa PS1 (.cue + .bin, .chd, .pbp) vào Tệp → Trên iPhone → iFba Online → roms, rồi bấm làm mới."
                                    : "Không có game nào khớp \"%s\".", A.search);
 #else
         ui::subText(A.roms.empty() ? "Chưa có game. Vào Tệp → Chọn thư mục ROM… (thư mục chứa file .zip / game OpenBOR .pak / ROM NES, SNES / đĩa PS1), hoặc tải ROM từ Drive."
@@ -1218,7 +1219,7 @@ static void uiConsoleInfo(const RomEntry& r) {
         ui::subText("Lõi PCSX ReARMed (giống app Android), chơi một mình. Phím: Tam giác, Tròn, X, Vuông + L1 R1 L2 R2, Xu = Select.\n"
                     "Thẻ nhớ lưu ở saves/<tên game>.srm. Đĩa .cue cần các file .bin đi kèm cùng thư mục; nhiều đĩa dùng .m3u.");
         if (bios) ui::subText("BIOS: đã có BIOS thật trong thư mục system.");
-        else ui::subText("BIOS: dùng BIOS giả lập. Game nào không chạy thì chép BIOS thật (scph*.bin) vào Tệp → FBA Online → system.");
+        else ui::subText("BIOS: dùng BIOS giả lập. Game nào không chạy thì chép BIOS thật (scph*.bin) vào Tệp → iFba Online → system.");
     } else
     ui::subText(nes ? "Lõi fceumm (giống app Android), chơi một mình. Phím: B / A + TB / TA (bắn liên tục), Xu = Select."
                     : "Lõi snes9x (giống app Android), chơi một mình. Phím: Y X L / B A R, Xu = Select.");
@@ -1377,7 +1378,7 @@ static void countChip(const char* icon, const std::string& text) {
 
 static void uiLibrary() {
 #ifdef FBA_IOS
-    header("FBA Online", false, [] {
+    header(APP_NAME, false, [] {
         rightButtons(2);
         if (ui::headButton("##rf", ui::icon("ui/refresh.png"), "Làm mới")) rescan();
         ImGui::SameLine(0, 8);
@@ -1833,7 +1834,7 @@ static void uiSettings() {
     if (ImGui::Checkbox("Ẩn phím ảo khi có tay cầm", &g_padHideWithController)) padSaveCfg();
     if (ui::blue("Tải skin từ máy chủ", ImVec2(-1, 36))) { g_skins.refresh(CONFIG_URL); ImGui::OpenPopup("Skin máy chủ"); }
     ImGui::PushTextWrapPos();
-    ui::textCol(ui::SUB, "Hoặc chép thư mục skin (như bản Android) vào FBA Online > skins trong ứng dụng Tệp.");
+    ui::textCol(ui::SUB, "Hoặc chép thư mục skin (như bản Android) vào iFba Online > skins trong ứng dụng Tệp.");
     ImGui::PopTextWrapPos();
     {   // xong một lần tải
         std::string nm, er;
@@ -2698,7 +2699,7 @@ static void uiDialogs() {
         if (auto lg = ui::icon("ui/logo.png")) { ImGui::SetCursorPosX((cw - 80) * .5f + 16); ImGui::Image(lg, ImVec2(80, 80)); }
         ImGui::PushFont(ui::fontBig());
         #ifdef FBA_IOS
-        std::string t = std::string("FBA Online iOS ") + APP_VERSION;
+        std::string t = std::string("iFba Online ") + APP_VERSION;
 #else
         std::string t = std::string("FBA Online PC ") + APP_VERSION;
 #endif

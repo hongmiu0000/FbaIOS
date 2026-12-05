@@ -33,3 +33,6 @@
 - Cập nhật: Sheet `iosVersion` / `iosIpa` / `iosNotes`. `APP_VERSION` iOS = 1.0.0 (riêng với PC).
 - Cheat đi kèm: `ios/cheats.zip` (đã làm sạch dòng trống trước "cheat" — lõi FBNeo sập nếu không) => bung vào app lúc đóng gói.
 - Đã có người thử trên iPhone thật (03/12/2026): app + phím ảo OpenBOR chạy; lõi AnyBOR báo "snapshot address is unavailable", rồi "cannot reserve 1536 MB (errno 12)" => sửa bằng giữ chỗ lúc mở app (chờ thử lại).
+
+## Tên app
+- Tên hiển thị bản iPhone là **iFba Online** (`CFBundleDisplayName` / `CFBundleName` trong `ios/Info.plist`, hằng `APP_NAME` trong `main.cpp`; thư mục trong ứng dụng Tệp cũng hiện tên này). Giữ nguyên `CFBundleIdentifier` (com.fba.online) và tên file thực thi `FbaOnline` để cài đè Sideloadly vẫn giữ dữ liệu cũ; app Android / PC vẫn là "FBA Online".

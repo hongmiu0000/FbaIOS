@@ -576,7 +576,7 @@ static void uiSystemDialogs() {
     if (ImGui::BeginPopupModal("Có bản PC mới", nullptr, ImGuiWindowFlags_NoResize)) {
         std::lock_guard<std::mutex> lk(g_updMu);
         float cw = ImGui::GetContentRegionAvail().x, bw = (cw - 10) / 2;
-        ImGui::PushFont(ui::fontBig()); ui::textCol(ui::HEAD, "FBA Online iOS %s", g_updVer.c_str()); ImGui::PopFont();
+        ImGui::PushFont(ui::fontBig()); ui::textCol(ui::HEAD, "iFba Online %s", g_updVer.c_str()); ImGui::PopFont();
         ui::subText("Bản đang dùng: %s", APP_VERSION);
         for (auto& n : g_updNotes) { ImGui::PushTextWrapPos(); ImGui::TextWrapped("•  %s", n.c_str()); ImGui::PopTextWrapPos(); }
         ImGui::Dummy(ImVec2(0, 4));

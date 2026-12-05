@@ -5,9 +5,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>vi</string>
 	<key>CFBundleDisplayName</key>
-	<string>FBA Online</string>
+	<string>iFba Online</string>
 	<key>CFBundleName</key>
-	<string>FBA Online</string>
+	<string>iFba Online</string>
 	<key>CFBundleExecutable</key>
 	<string>FbaOnline</string>
 	<key>CFBundleIdentifier</key>
@@ -77,7 +77,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<!-- ROM / save / skin chép qua ứng dụng Tệp (Trên iPhone > FBA Online) -->
+	<!-- ROM / save / skin chép qua ứng dụng Tệp (Trên iPhone > iFba Online) -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
