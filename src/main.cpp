@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -36,6 +37,9 @@
 #include "app/http.h"
 #include "app/json.h"
 #include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <csignal>
 #include <ctime>
 #include <set>
@@ -255,22 +259,62 @@ static void drawPreview(ImDrawList* dl, ImTextureID tex, int tw, int th, ImVec2 
     ImVec2 o(a.x + (bw - tw * s) * .5f, a.y + (bh - th * s) * .5f);
     dl->AddImage(tex, o, ImVec2(o.x + tw * s, o.y + th * s));
 }
-/** Vuốt để cuộn (ImGui chỉ cuộn bằng con lăn chuột): kéo dọc quá 10 điểm => cuộn cửa sổ dưới ngón tay, huỷ nút đang bấm. */
+/**
+ * Vuốt để cuộn (ImGui chỉ cuộn bằng con lăn chuột): kéo dọc quá 6 điểm => cuộn cửa sổ dưới ngón tay, huỷ nút đang bấm.
+ * Thả tay lúc đang vuốt nhanh => trượt tiếp theo quán tính rồi tắt dần (như cuộn của iOS); chạm lại để dừng (chạm dừng không bấm nhầm vào game).
+ */
 static void touchScroll() {
     ImGuiIO& io = ImGui::GetIO();
     ImGuiContext& g = *GImGui;
     static bool dragging = false;
-    static ImGuiWindow* win = nullptr;
-    if (!io.MouseDown[0]) { dragging = false; win = nullptr; return; }
-    if (ImGui::IsMouseClicked(0)) { win = g.HoveredWindow; dragging = false; return; }
+    static ImGuiWindow* win = nullptr;     // cửa sổ dưới ngón tay lúc bắt đầu chạm
+    static ImGuiWindow* last = nullptr;    // cửa sổ cuộn được đang vuốt
+    static ImGuiWindow* coast = nullptr;   // cửa sổ đang trượt theo quán tính
+    static float vel = 0.f;                // điểm / giây (dương = cuộn xuống)
+    static bool swallow = false;           // lần chạm này chỉ để dừng quán tính: không cho bấm vào nút bên dưới
+    const float dt = std::max(io.DeltaTime, 1.f / 240.f);
+    const bool down = io.MouseDown[0];
+    const bool clicked = io.MouseClicked[0];
+    if (swallow) {   // giấu lần chạm khỏi ImGui tới khi thả tay
+        io.MouseDown[0] = false; io.MouseClicked[0] = false; io.MouseReleased[0] = false;
+        if (!down) swallow = false;
+        return;
+    }
+    if (!down) {
+        if (dragging && !coast && last && std::fabs(vel) > 150.f) coast = last;
+        dragging = false; win = nullptr;
+        if (coast) {
+            if (std::fabs(vel) < 30.f || coast->ScrollMax.y <= 0) { coast = nullptr; vel = 0; }
+            else {
+                float ny = std::max(0.f, std::min(coast->ScrollMax.y, coast->Scroll.y + vel * dt));
+                ImGui::SetScrollY(coast, ny);
+                if (ny <= 0 || ny >= coast->ScrollMax.y) { coast = nullptr; vel = 0; }
+                else vel *= std::exp(-dt * 3.0f);   // tắt dần
+            }
+        }
+        return;
+    }
+    if (clicked) {
+        if (coast && std::fabs(vel) > 60.f) {   // chạm để dừng đang trượt
+            coast = nullptr; vel = 0; swallow = true; win = nullptr; dragging = false;
+            io.MouseDown[0] = false; io.MouseClicked[0] = false;
+            return;
+        }
+        coast = nullptr; vel = 0;
+        win = g.HoveredWindow; dragging = false; last = nullptr;
+        return;
+    }
     if (!win) return;
     ImVec2 dd = ImGui::GetMouseDragDelta(0, 0.f);
-    if (!dragging && std::fabs(dd.y) > 10 && std::fabs(dd.y) > std::fabs(dd.x)) dragging = true;
+    if (!dragging && std::fabs(dd.y) > 6 && std::fabs(dd.y) > std::fabs(dd.x)) dragging = true;
     if (!dragging) return;
     ImGuiWindow* w = win;
     while (w && w->ScrollMax.y <= 0 && (w->Flags & ImGuiWindowFlags_ChildWindow)) w = w->ParentWindow;
     if (!w || w->ScrollMax.y <= 0) return;
-    ImGui::SetScrollY(w, std::max(0.f, std::min(w->ScrollMax.y, w->Scroll.y - io.MouseDelta.y)));
+    float dy = io.MouseDelta.y;
+    ImGui::SetScrollY(w, std::max(0.f, std::min(w->ScrollMax.y, w->Scroll.y - dy)));
+    last = w;
+    vel = vel * 0.55f + (-dy / dt) * 0.45f;   // vận tốc làm mượt (thả tay là biết vuốt nhanh hay chậm)
     if (g.ActiveId) ImGui::ClearActiveID();
 }
 static void padReloadSkin() { if (g_ren) g_pad.loadSkin(g_ren, padSkinDirs()); g_padDirty = true; }
@@ -777,11 +821,95 @@ static const char* kAspectNames[] = {"Gốc (theo game)", "4:3", "16:9", "Full (
 static void setSmooth(int m) { A.smooth = m == 3 ? 3 : 1; A.cfg.set("smooth", std::to_string(A.smooth)); A.cfg.save(); }
 static void setAspect(int m) { A.aspectMode = m; A.cfg.set("aspect", std::to_string(m)); A.cfg.save(); }
 
+static int g_romRev = 0;   // tăng mỗi lần quét lại danh sách game (để bộ lọc tìm kiếm biết mà tính lại)
 #ifdef FBA_IOS
 static std::map<std::string, std::string> g_gameIcons;
 static std::map<std::string, ImTextureID> g_gameIconTextures;
+
+/**
+ * Nạp icon game ở luồng nền: đọc file + giải mã ảnh + thu nhỏ (<= 128 px) ngoài luồng vẽ, luồng chính chỉ việc tạo texture
+ * (tối đa vài ảnh mỗi khung hình). Trước đây mỗi dòng game vừa cuộn tới là đọc + giải mã ngay trong lúc vẽ => khựng khi cuộn.
+ */
+struct IconLoader {
+    struct Done { std::string path; std::vector<unsigned char> px; int w = 0, h = 0; };
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<std::string> queue;
+    std::set<std::string> pending;   // đang chờ / đang giải mã / chờ tạo texture
+    std::vector<Done> done;
+    bool started = false;
+
+    void work() {
+        for (;;) {
+            std::string path;
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                cv.wait(lk, [&] { return !queue.empty(); });
+                path = queue.front(); queue.pop_front();
+            }
+            Done d; d.path = path;
+            std::string bytes = readFile(path);
+            int w = 0, h = 0;
+            unsigned char* px = bytes.empty() ? nullptr : ui::decodeImage(bytes, &w, &h);
+            if (px && w > 0 && h > 0) {
+                int k = std::max(1, (std::max(w, h) + 127) / 128);   // thu nhỏ theo khối k x k (lấy trung bình)
+                int tw = std::max(1, w / k), th = std::max(1, h / k);
+                d.px.resize((size_t)tw * th * 4);
+                for (int y = 0; y < th; ++y)
+                    for (int x = 0; x < tw; ++x) {
+                        unsigned sum[4] = {0, 0, 0, 0}; int cnt = 0;
+                        for (int j = 0; j < k && y * k + j < h; ++j)
+                            for (int i = 0; i < k && x * k + i < w; ++i) {
+                                const unsigned char* q = px + ((size_t)(y * k + j) * w + (x * k + i)) * 4;
+                                for (int c = 0; c < 4; ++c) sum[c] += q[c];
+                                ++cnt;
+                            }
+                        unsigned char* o = d.px.data() + ((size_t)y * tw + x) * 4;
+                        for (int c = 0; c < 4; ++c) o[c] = (unsigned char)(cnt ? sum[c] / cnt : 0);
+                    }
+                d.w = tw; d.h = th;
+            }
+            if (px) free(px);
+            std::lock_guard<std::mutex> lk(mu);
+            done.push_back(std::move(d));
+        }
+    }
+    void request(const std::string& path) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!pending.insert(path).second) return;
+        queue.push_back(path);
+        if (!started) { started = true; std::thread([this] { work(); }).detach(); }
+        cv.notify_one();
+    }
+    /** Gọi ở luồng chính mỗi khung hình: tạo texture cho tối đa [maxN] ảnh đã giải mã xong. */
+    void pump(int maxN) {
+        std::vector<Done> ready;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            while (!done.empty() && (int)ready.size() < maxN) { ready.push_back(std::move(done.back())); done.pop_back(); }
+        }
+        for (auto& d : ready) {
+            ImTextureID id = 0;
+            if (d.w > 0 && g_ren) {
+                if (SDL_Texture* t = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, d.w, d.h)) {
+                    SDL_UpdateTexture(t, nullptr, d.px.data(), d.w * 4);
+                    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+                    SDL_SetTextureScaleMode(t, SDL_ScaleModeLinear);
+                    id = (ImTextureID)(intptr_t)t;
+                }
+            }
+            auto old = g_gameIconTextures.find(d.path);
+            if (old != g_gameIconTextures.end()) { if (old->second) SDL_DestroyTexture((SDL_Texture*)(intptr_t)old->second); old->second = id; }
+            else g_gameIconTextures.emplace(d.path, id);   // id = 0 (ảnh hỏng): nhớ để không thử lại mãi
+            std::lock_guard<std::mutex> lk(mu);
+            pending.erase(d.path);
+        }
+    }
+};
+static IconLoader* g_iconLoader = new IconLoader();   // cố ý không giải phóng (luồng nền chạy tới khi thoát app)
 #endif
 static void rescan() {
+    ++g_romRev;
     A.roms = scanRoms(A.paths.romDir, A.db);
 #ifdef FBA_IOS
     for (auto& entry : g_gameIconTextures)
@@ -894,10 +1022,8 @@ static void gameIcon(ImDrawList* dl, ImVec2 p, float s, const RomEntry& rom) {
     }
     if (image != g_gameIcons.end()) {
         auto cached = g_gameIconTextures.find(image->second);
-        if (cached == g_gameIconTextures.end()) {
-            ic = ui::textureFromImage(readFile(image->second));
-            g_gameIconTextures.emplace(image->second, ic);
-        } else ic = cached->second;
+        if (cached == g_gameIconTextures.end()) g_iconLoader->request(image->second);   // nạp nền; tạm hiện icon mặc định
+        else ic = cached->second;
     }
     if (!ic) ic = ui::icon(rom.pak ? "ui/openbor_icon.png" : rom.sys == SYS_PS1 ? "ui/ps1_icon.png"
                            : rom.sys != SYS_ARCADE ? "ui/console_icon.png" : "ui/arcade_joystick.png");
@@ -907,16 +1033,56 @@ static void gameIcon(ImDrawList* dl, ImVec2 p, float s, const RomEntry& rom) {
     if (ic) dl->AddImage(ic, ImVec2(p.x + 3, p.y + 3), ImVec2(p.x + s - 3, p.y + s - 3));
 }
 
+/** Chữ thường + bỏ dấu tiếng Việt: gõ "tam quoc" vẫn tìm ra "Tam Quốc Chí". */
+static std::string foldVi(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        uint32_t cp = c; int n = 1;
+        if (c >= 0xC0 && c < 0xE0 && i + 1 < s.size()) { cp = ((c & 0x1F) << 6) | ((unsigned char)s[i + 1] & 0x3F); n = 2; }
+        else if (c >= 0xE0 && c < 0xF0 && i + 2 < s.size()) { cp = ((c & 0x0F) << 12) | (((unsigned char)s[i + 1] & 0x3F) << 6) | ((unsigned char)s[i + 2] & 0x3F); n = 3; }
+        char b = 0;
+        auto in = [&](uint32_t lo, uint32_t hi) { return cp >= lo && cp <= hi; };
+        if (cp < 0x80) b = (char)std::tolower((int)cp);
+        else if (in(0xC0, 0xC5) || in(0xE0, 0xE5) || in(0x100, 0x103) || in(0x1EA0, 0x1EB7)) b = 'a';
+        else if (in(0xC8, 0xCB) || in(0xE8, 0xEB) || in(0x1EB8, 0x1EC7)) b = 'e';
+        else if (in(0xCC, 0xCD) || in(0xEC, 0xED) || in(0x128, 0x129) || in(0x1EC8, 0x1ECB)) b = 'i';
+        else if (in(0xD2, 0xD6) || in(0xF2, 0xF6) || in(0x1A0, 0x1A1) || in(0x1ECC, 0x1EE3)) b = 'o';
+        else if (in(0xD9, 0xDA) || in(0xF9, 0xFA) || in(0x168, 0x169) || in(0x1AF, 0x1B0) || in(0x1EE4, 0x1EF1)) b = 'u';
+        else if (cp == 0xDD || cp == 0xFD || in(0x1EF2, 0x1EF9)) b = 'y';
+        else if (cp == 0x110 || cp == 0x111) b = 'd';
+        if (b) out += b; else out.append(s, i, n);
+        i += n;
+    }
+    return out;
+}
+
+static std::vector<int> g_romIdx;      // chỉ số game khớp ô tìm kiếm (tính lại khi đổi chữ tìm / danh sách)
+static std::string g_romIdxKey;
+
 /** Lưới thẻ game (cardHolder bên Android). Trả về true khi bấm nút hành động. dbl = bấm đúp vào thẻ. */
 static bool romGrid(const char* id, const char* action, RomEntry* picked, bool* infoClicked) {
     bool chosen = false;
-    std::string q = lower(A.search);
-    std::vector<int> idx;
-    for (size_t i = 0; i < A.roms.size(); ++i) {
-        auto& r = A.roms[i];
-        if (r.solo() && !strcmp(id, "create")) continue;   // OpenBOR / NES / SNES chưa chơi online được
-        if (q.empty() || lower(r.title).find(q) != std::string::npos || lower(r.set).find(q) != std::string::npos) idx.push_back((int)i);
+#ifdef FBA_IOS
+    g_iconLoader->pump(3);   // tạo texture icon đã giải mã xong (nền), tối đa 3 ảnh / khung hình
+#endif
+    {   // lọc theo chữ tìm: chỉ tính lại khi đổi chữ / danh sách (không làm mỗi khung hình)
+        std::string key = std::string(id) + "|" + std::to_string(g_romRev) + "|" + std::to_string(A.roms.size()) + "|" + A.search;
+        if (key != g_romIdxKey) {
+            g_romIdxKey = key;
+            g_romIdx.clear();
+            std::string q = foldVi(A.search);
+            while (!q.empty() && q.back() == ' ') q.pop_back();
+            for (size_t i = 0; i < A.roms.size(); ++i) {
+                auto& r = A.roms[i];
+                if (r.solo() && !strcmp(id, "create")) continue;   // OpenBOR / NES / SNES chưa chơi online được
+                if (q.empty() || foldVi(r.title).find(q) != std::string::npos || foldVi(r.set).find(q) != std::string::npos ||
+                    foldVi(baseName(r.file)).find(q) != std::string::npos) g_romIdx.push_back((int)i);
+            }
+        }
     }
+    const std::vector<int>& idx = g_romIdx;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 6));
     ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
@@ -1132,6 +1298,78 @@ static void gameLogButton(const RomEntry& r) {
     }
 }
 
+// ---- xoá game khỏi máy (thẻ thông tin game)
+/** Thêm [name] (tên file đi kèm, không phân biệt hoa thường) trong cùng thư mục với [file] vào danh sách xoá. */
+static std::string addCompanion(const std::string& file, const std::string& name, std::vector<std::string>& out, std::set<std::string>& seen) {
+    size_t k = file.find_last_of('/');
+    std::string dir = k == std::string::npos ? std::string(".") : file.substr(0, k);
+    size_t b = name.find_last_of("/\\");
+    std::string base = lower(b == std::string::npos ? name : name.substr(b + 1));
+    for (auto& n : listDir(dir))
+        if (lower(n) == base) {
+            std::string p = joinPath(dir, n);
+            if (seen.insert(p).second) { out.push_back(p); return p; }
+            return std::string();
+        }
+    return std::string();
+}
+/** File thuộc về game: file chính + đĩa PS1 đi kèm (.cue -> .bin, .m3u -> các đĩa, .ccd -> .img/.sub) + bản giải nén trong bộ nhớ đệm. */
+static void collectRomFiles(const std::string& file, std::vector<std::string>& out, std::set<std::string>& seen, int depth = 0) {
+    if (seen.insert(file).second) out.push_back(file);
+    if (depth > 2) return;
+    auto lines = [&](const std::string& path) {
+        std::vector<std::string> v; std::string t = readFile(path), cur;
+        for (char c : t) { if (c == '\n' || c == '\r') { if (!cur.empty()) v.push_back(cur); cur.clear(); } else cur += c; }
+        if (!cur.empty()) v.push_back(cur);
+        return v;
+    };
+    if (endsWithI(file, ".cue")) {
+        for (auto& l : lines(file)) {
+            size_t a = l.find_first_not_of(" \t");
+            if (a == std::string::npos || lower(l.substr(a, 4)) != "file") continue;
+            size_t q1 = l.find('"');
+            std::string name;
+            if (q1 != std::string::npos) { size_t q2 = l.find('"', q1 + 1); if (q2 != std::string::npos) name = l.substr(q1 + 1, q2 - q1 - 1); }
+            else { size_t s1 = l.find_first_not_of(" \t", a + 4), s2 = l.find_first_of(" \t", s1 == std::string::npos ? l.size() : s1); if (s1 != std::string::npos) name = l.substr(s1, s2 == std::string::npos ? std::string::npos : s2 - s1); }
+            if (!name.empty()) addCompanion(file, name, out, seen);
+        }
+    } else if (endsWithI(file, ".m3u")) {
+        for (auto& l : lines(file)) {
+            if (l[0] == '#') continue;
+            std::string p = addCompanion(file, l, out, seen);
+            if (!p.empty() && endsWithI(p, ".cue")) collectRomFiles(p, out, seen, depth + 1);
+        }
+    } else if (endsWithI(file, ".ccd")) {
+        std::string stem = file.substr(0, file.find_last_of('.'));
+        addCompanion(file, stem + ".img", out, seen);
+        addCompanion(file, stem + ".sub", out, seen);
+    }
+}
+
+static std::string g_delArmed;   // game đang chờ bấm lần 2 để xoá
+/** Nút "Xoá game khỏi máy" (bấm 2 lần cho chắc). Xoá file game + file đĩa đi kèm; lưu game (saves) giữ nguyên. */
+static void deleteRomButton(const RomEntry& r) {
+    const bool armed = g_delArmed == r.file;
+    if (ui::danger(armed ? "Bấm lần nữa để xoá file game" : "Xoá game khỏi máy", ImVec2(ImGui::GetContentRegionAvail().x, 38))) {
+        if (!armed) { g_delArmed = r.file; return; }
+        g_delArmed.clear();
+        std::vector<std::string> files; std::set<std::string> seen;
+        collectRomFiles(r.file, files, seen);
+        if (!r.inner.empty() && r.inner.find_last_of('.') != std::string::npos) {
+            std::string ext = r.inner.substr(r.inner.find_last_of('.'));
+            std::string cached = joinPath(joinPath(joinPath(A.base, "cache"), "console"), r.set + lower(ext));
+            if (fileExists(cached)) files.push_back(cached);
+        }
+        int ok = 0, bad = 0;
+        for (auto& f : files) { if (::remove(f.c_str()) == 0) ++ok; else ++bad; }
+        ImGui::CloseCurrentPopup();
+        rescan();
+        toast(bad ? "Không xoá được " + std::to_string(bad) + " file (thư mục chỉ đọc?)" : ok > 1 ? "Đã xoá game và " + std::to_string(ok - 1) + " file đi kèm" : "Đã xoá game");
+        return;
+    }
+    if (armed) ui::subText("Sẽ xoá \"%s\" khỏi máy. Dữ liệu lưu game (saves) vẫn giữ.", baseName(r.file).c_str());
+}
+
 /** Thẻ thông tin game OpenBOR (.pak): chơi + bản vá full nhân vật (giống thẻ .pak bên Android). */
 static void uiPakInfo(const RomEntry& r) {
     static std::string checked;
@@ -1192,6 +1430,7 @@ static void uiPakInfo(const RomEntry& r) {
         return;
     }
     gameLogButton(r);
+    deleteRomButton(r);
     if (ui::soft("Đóng", ImVec2(bw, 42))) { ImGui::CloseCurrentPopup(); checked.clear(); }
     ImGui::EndPopup();
 }
@@ -1234,13 +1473,18 @@ static void uiConsoleInfo(const RomEntry& r) {
         return;
     }
     gameLogButton(r);
+    deleteRomButton(r);
     if (ui::soft("Đóng", ImVec2(bw, 42))) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 #endif
 
 static void uiGameInfo() {
-    if (g_infoOpen) { ImGui::OpenPopup("Thông tin game"); g_infoOpen = false; g_ipsSel.clear(); }
+    if (g_infoOpen) { ImGui::OpenPopup("Thông tin game"); g_infoOpen = false; g_ipsSel.clear();
+#ifdef FBA_IOS
+        g_delArmed.clear();
+#endif
+    }
 #ifdef FBA_IOS
     ImVec2 view = ImGui::GetIO().DisplaySize;
     fitWindowSize(ImVec2(std::min(520.f, view.x - 20), 0));
@@ -1330,6 +1574,7 @@ static void uiGameInfo() {
     }
 #ifdef FBA_IOS
     gameLogButton(r);
+    deleteRomButton(r);
 #else
     ImGui::SameLine();
 #endif
@@ -1397,6 +1642,7 @@ static void uiLibrary() {
     });
     enterBody();
     static bool searching = false;
+    static bool focusSearch = false;   // vừa bấm kính lúp => chọn luôn ô tìm để bàn phím hiện ra
     static float searchProgress = 0;
     if (A.search[0]) searching = true;
     float step = ImGui::GetIO().DeltaTime / .25f;
@@ -1425,13 +1671,14 @@ static void uiLibrary() {
         ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + 3));
         bool hadQuery = A.search[0] != 0;
         ImGui::BeginDisabled(!searching);
+        if (focusSearch && searching) { ImGui::SetKeyboardFocusHere(); focusSearch = false; }
         ui::input("##search", "Tìm game…", A.search, sizeof A.search, onlineWidth);
         ImGui::EndDisabled();
         if ((hadQuery && !A.search[0]) || ImGui::IsKeyPressed(ImGuiKey_Escape)) { searching = false; A.search[0] = 0; }
         ImGui::PopClipRect();
     }
     ImGui::SetCursorScreenPos(ImVec2(start.x + onlineWidth + 6, start.y));
-    if (ImGui::InvisibleButton("##searchToggle", ImVec2(46, 50))) { searching = !searching; if (!searching) A.search[0] = 0; }
+    if (ImGui::InvisibleButton("##searchToggle", ImVec2(46, 50))) { searching = !searching; if (!searching) A.search[0] = 0; else focusSearch = true; }
     ImVec2 button(start.x + onlineWidth + 6, start.y);
     draw->AddRectFilled(button, ImVec2(button.x + 46, button.y + 50), ui::col(ui::SURFACE), 14);
     ImU32 ink = ui::col(ui::HEAD);
