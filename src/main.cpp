@@ -1869,12 +1869,13 @@ static void countChip(const char* icon, const std::string& text) {
 static void uiLibrary() {
 #ifdef FBA_IOS
     header(APP_NAME, false, [] {
-        rightButtons(2);
+        rightButtons(3);
         if (ui::headButton("##rf", ui::icon("ui/refresh.png"), "Làm mới")) rescan();
+        ImGui::SameLine(0, 8);
+        if (ui::headButton("##st", ui::icon("ui/settings.png"), "Cài đặt")) A.screen = App::SETTINGS;
         ImGui::SameLine(0, 8);
         if (ui::headButton("##mo", ui::icon("ui/more.png"), "Thêm")) ImGui::OpenPopup("libraryMore");
         if (ImGui::BeginPopup("libraryMore")) {
-            if (ImGui::MenuItem("Cài đặt")) A.screen = App::SETTINGS;
             if (ImGui::MenuItem("Giới thiệu")) g_showAbout = true;
             ImGui::Separator();
             static char download[64] = "";
@@ -2961,19 +2962,6 @@ static void uiGameOverlay(int W, int H, float top) {
     if (A.screen != App::PLAYING) return;
     hudPoll();
     uiIgsHud();
-#ifdef FBA_IOS
-    // Nút tăng tốc ảo trên màn hình (giống Android): chạm để đổi x1 → x2 → x4 → x8. Chỉ khi chơi một mình, menu đóng, không chỉnh phím ảo.
-    if (!A.menuOpen && A.game.loaded() && soloSpeedAllowed() && A.pending == App::NONE && !g_pad.editing()) {
-        int cur = Engine::get().gameSpeed(); if (cur < 1) cur = 1;
-        char lb[8]; snprintf(lb, sizeof lb, "x%d", cur);
-        ImGui::SetNextWindowPos(ImVec2(W * .5f, top + 6.f), ImGuiCond_Always, ImVec2(.5f, 0));
-        ImGui::SetNextWindowBgAlpha(0.f);
-        ImGui::Begin("##spd", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBackground);
-        if (cur > 1 ? ui::orange(lb, ImVec2(62, 42)) : ui::soft(lb, ImVec2(62, 42))) cycleGameSpeed();
-        ImGui::End();
-    }
-#endif
     if (A.pending == App::JOIN_CONNECT || A.pending == App::CREATE_CONNECT || A.pending == App::JOIN_INFO) {
         ImGui::SetNextWindowPos(ImVec2(W / 2.f, H / 2.f), 0, ImVec2(.5f, .5f));
         fitWindowSize(ImVec2(360, 0));
@@ -3163,7 +3151,8 @@ static void uiGameOverlay(int W, int H, float top) {
 #endif
 }
 
-// ---- thanh menu trên cùng (giống FBNeo)
+// ---- thanh menu trên cùng (giống FBNeo) — chỉ PC/desktop; iPhone dùng header từng màn + nút 3 chấm
+#ifndef FBA_IOS
 static void uiMenuBar() {
     bool playing = A.screen == App::PLAYING;
     bool online = A.game.netActive();
@@ -3259,6 +3248,7 @@ static void uiMenuBar() {
     }
     ImGui::PopStyleVar(3);
 }
+#endif
 
 /** Nội dung trang "BanVa" (dùng cho bảng "Bản vá lỗi" và "Bản vá đã được áp dụng"). extra = dòng báo thêm (lỗi mạng…). */
 static void patchNotesBody(const char* extra) {
@@ -3676,6 +3666,7 @@ int main(int, char**) {
             if (A.screen == App::PLAYING && !A.menuOpen) {   // chữ trên nút gộp (skin không có ảnh riêng) + nút macro: vẽ bằng ImGui (toạ độ giao diện = điểm ảnh / sc)
                 ImDrawList* fg = ImGui::GetBackgroundDrawList();   // dưới mọi cửa sổ ImGui (bảng, hộp thoại)
                 ImFont* font = ui::fontSmall();   // không PushFont: chưa có cửa sổ ImGui nào đang mở ở đây
+                g_pad.setSpeed(Engine::get().gameSpeed());   // cập nhật số "x2" hiển thị trên nút tăng tốc
                 for (auto& l : g_pad.labels()) {
                     std::string t = l.text.size() > 12 ? l.text.substr(0, 12) : l.text;
                     ImVec2 ts = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, t.c_str());
@@ -3695,6 +3686,7 @@ int main(int, char**) {
                     if (A.turboMode != 1) toast("Auto click: chọn kiểu \"Công tắc\" trong Menu → Auto click");
                     else { A.turboOn = !A.turboOn; saveTurbo(); toast(A.turboOn ? "Auto click: BẬT" : "Auto click: tắt"); }
                 }
+                if (g_pad.takeTap(TouchPad::SPEED)) cycleGameSpeed();   // nút tăng tốc ảo (kéo được ở chế độ chỉnh phím ảo)
             }
             // chỉnh phím ảo: thanh công cụ giữa trên (giống Android: Hoàn tác, Mặc định, cỡ nút đang chọn, độ rõ, Xong)
             if (!g_pad.editing()) g_editPanel = ImVec4(0, 0, 0, 0);
@@ -3779,9 +3771,11 @@ int main(int, char**) {
             }
         }
 #endif
-        bool showBar = !(g_fullscreen && A.screen == App::PLAYING);
         g_menuH = 0;
-        if (showBar) uiMenuBar();
+#ifndef FBA_IOS
+        bool showBar = !(g_fullscreen && A.screen == App::PLAYING);
+        if (showBar) uiMenuBar();   // iPhone: bỏ thanh menu chữ kiểu desktop (điều hướng đã nằm ở header từng màn + nút 3 chấm)
+#endif
         if (A.screen != App::PLAYING) {
 #ifdef FBA_IOS
             float mt = g_topInset + g_menuH;

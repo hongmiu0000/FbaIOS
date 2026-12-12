@@ -16,6 +16,7 @@ static const char* kNames[] = {
     "BUTTON_A_P", "BUTTON_B_P", "BUTTON_C_P", "BUTTON_D_P", "BUTTON_E_P", "BUTTON_F_P",
     "BUTTON_COIN", "BUTTON_COIN_P", "BUTTON_START", "BUTTON_START_P", "BUTTON_MENU", "BUTTON_MENU_P",
     "BUTTON_PLAYER", "BUTTON_PLAYER2", "BUTTON_PLAYER3", "BUTTON_PLAYER4", "BUTTON_TURBO", "BUTTON_TURBO_P",
+    "BUTTON_SPEED", "BUTTON_SPEED_P",   // nút tăng tốc (skin có thể thiếu => dùng nền BUTTON_MENU + chữ "x2")
     "BUTTON_OB_1", "BUTTON_OB_2", "BUTTON_OB_3", "BUTTON_OB_4",   // OpenBOR: Đánh / Nhảy / Chiêu / Đòn 2
     "BUTTON_OB_1_P", "BUTTON_OB_2_P", "BUTTON_OB_3_P", "BUTTON_OB_4_P",
     "BUTTON_BLANK", "BUTTON_BLANK_P", "BUTTON_MACRO", "BUTTON_MACRO_P",   // phím gộp không có ảnh riêng / macro
@@ -107,15 +108,16 @@ void TouchPad::layout(int w, int h, int fire, float k) {
     // góc phải trên: PL (đổi vị trí online) + AUTO
     Ctrl p{PLAYER}; p.r = sr; p.cx = w - side - margin - sr * 1.6f; p.cy = margin + sr * 0.8f;
     Ctrl t{TURBO}; t.r = sr; t.cx = p.cx - sr * 3.2f - 12 * u; t.cy = p.cy;
+    Ctrl sp{SPEED}; sp.r = sr; sp.cx = t.cx - sr * 3.2f - 12 * u; sp.cy = t.cy;   // nút tăng tốc: bên trái nút AUTO (kéo được)
     if (port) {   // dọc (giống Android): một hàng ngay dưới hình game
         float y = portTop_ + margin + sr * 0.8f;
         for (Ctrl* q : {&s, &c, &m}) q->cy = y;
         c.cx = s.cx + sr * 3.2f + 6 * u;
         m.cx = c.cx + sr * 3.2f + 6 * u;
         ctrls_[ctrls_.size() - 3] = s; ctrls_[ctrls_.size() - 2] = c; ctrls_[ctrls_.size() - 1] = m;
-        p.cy = t.cy = y;
+        p.cy = t.cy = sp.cy = y;
     }
-    ctrls_.push_back(p); ctrls_.push_back(t);
+    ctrls_.push_back(p); ctrls_.push_back(t); ctrls_.push_back(sp);
     // phím gộp: hàng 4 nút phía trên cụm nút bắn, ô 5 xếp hàng thứ 2 (như PadView Android)
     {
         float cr = 27 * u;
@@ -194,7 +196,7 @@ void TouchPad::load(const std::string& s) {
 
 static const char* kCtrlNames[] = {"Cần gạt", "Nút A", "Nút B", "Nút C", "Nút D", "Nút E", "Nút F", "Bỏ xu", "Bắt đầu", "Menu", "Đổi PL", "Auto",
                                    "Gộp 1", "Gộp 2", "Gộp 3", "Gộp 4", "Gộp 5", "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Macro 5", "Macro 6",
-                                   "Nút G", "Nút H"};
+                                   "Nút G", "Nút H", "Tăng tốc"};
 static_assert(sizeof(kCtrlNames) / sizeof(kCtrlNames[0]) == TouchPad::COUNT, "tên nút");
 
 std::string TouchPad::selectedName() const { return sel_ >= 0 && sel_ < COUNT ? kCtrlNames[sel_] : ""; }
@@ -336,7 +338,7 @@ bool TouchPad::handle(const SDL_Event& e) {
     std::vector<Id> on;
     for (auto& c : ctrls_) {
         if (c.id == STICK) continue;
-        bool once = c.id == MENU || c.id == PLAYER || c.id == TURBO || isMacro(c.id);
+        bool once = c.id == MENU || c.id == PLAYER || c.id == TURBO || c.id == SPEED || isMacro(c.id);
         if (once && e.type != SDL_FINGERDOWN) continue;
         if (!inside(c, x, y, 1.f)) continue;
         if (once) taps_[c.id] = true;
@@ -347,7 +349,7 @@ bool TouchPad::handle(const SDL_Event& e) {
     if (e.type == SDL_FINGERMOTION && !known) return false;
     // giữ nút một lần như đang bấm cho tới khi nhấc tay (để vẽ ảnh _P)
     if (e.type == SDL_FINGERMOTION) {
-        for (Id id : fingers_[f]) if ((id == MENU || id == PLAYER || id == TURBO || isMacro(id)) && std::find(on.begin(), on.end(), id) == on.end()) on.push_back(id);
+        for (Id id : fingers_[f]) if ((id == MENU || id == PLAYER || id == TURBO || id == SPEED || isMacro(id)) && std::find(on.begin(), on.end(), id) == on.end()) on.push_back(id);
     }
     fingers_[f] = on;
     recalcDown();
@@ -422,6 +424,8 @@ std::vector<TouchPad::Label> TouchPad::labels() const {
         } else if (c.id >= MACRO_0 && c.id < MACRO_0 + MACROS) {
             int i = c.id - MACRO_0;
             if (i < (int)macros_.size()) out.push_back({c.cx, c.cy, c.r, macros_[i], c.down});
+        } else if (c.id == SPEED) {
+            out.push_back({c.cx, c.cy, c.r, "x" + std::to_string(speed_), c.down});
         }
     }
     return out;
@@ -461,9 +465,14 @@ void TouchPad::draw(SDL_Renderer* ren, float alpha, bool online, bool turboOn, i
                 put(img(n), img(n + "_P"), c.down, c.cx - c.r, c.cy - c.r, c.cx + c.r, c.cy + c.r);
                 break;
             }
-            case COIN: case START: case MENU: case TURBO: case PLAYER: {
+            case COIN: case START: case MENU: case TURBO: case PLAYER: case SPEED: {
                 if ((c.id == COIN || c.id == START) && !showFire) break;
                 if (c.id == PLAYER && !online) break;
+                if (c.id == SPEED) {   // nút tăng tốc: nền BUTTON_SPEED (nếu skin có) hoặc BUTTON_MENU; chữ "x2" vẽ bằng ImGui qua labels()
+                    const std::string bg = img("BUTTON_SPEED") ? "BUTTON_SPEED" : "BUTTON_MENU";
+                    put(img(bg), img(bg + "_P"), c.down, c.cx - c.r * 1.6f, c.cy - c.r * 0.8f, c.cx + c.r * 1.6f, c.cy + c.r * 0.8f);
+                    break;
+                }
                 std::string n = c.id == COIN ? (coinSelect_ && img("BUTTON_SELECT") ? "BUTTON_SELECT" : "BUTTON_COIN") : c.id == START ? "BUTTON_START" : c.id == MENU ? "BUTTON_MENU" : c.id == TURBO ? "BUTTON_TURBO" : "BUTTON_PLAYER";
                 if (c.id == PLAYER && player >= 1 && player <= 3) n += std::to_string(player + 1);
                 if (c.id == TURBO) { put(img(turboOn ? "BUTTON_TURBO_P" : "BUTTON_TURBO"), nullptr, c.down, c.cx - c.r * 1.6f, c.cy - c.r * 0.8f, c.cx + c.r * 1.6f, c.cy + c.r * 0.8f); break; }

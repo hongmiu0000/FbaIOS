@@ -16,8 +16,9 @@ public:
               COMBO_0, COMBO_1, COMBO_2, COMBO_3, COMBO_4,                  // phím gộp (giống Android: ô trống thì không có nút)
               MACRO_0, MACRO_1, MACRO_2, MACRO_3, MACRO_4, MACRO_5,         // nút chạy macro
               FIRE_G, FIRE_H,                                                // nút bắn 7, 8 (PS1 L2 / R2) — thêm cuối để bố cục đã lưu không lệch
+              SPEED,                                                         // nút tăng tốc x1→x8 (thêm cuối để bố cục đã lưu không lệch)
               COUNT };
-    static bool isPill(int id) { return id >= COIN && id <= TURBO; }
+    static bool isPill(int id) { return (id >= COIN && id <= TURBO) || id == SPEED; }
     static bool isMacro(int id) { return id >= MACRO_0 && id < MACRO_0 + 6; }
     /** Id => số thứ tự nút bắn 0..7, không phải nút bắn => -1. */
     static int fireIndex(int id) { return id >= FIRE_A && id <= FIRE_F ? id - FIRE_A : id == FIRE_G ? 6 : id == FIRE_H ? 7 : -1; }
@@ -41,6 +42,8 @@ public:
     bool empty() const { return tex_.empty(); }
     void setShowFire(bool on) { showFire_ = on; }
     void setOnline(bool on) { online_ = on; }
+    /** Tốc độ game hiện tại (1/2/4/8) để vẽ chữ "x2" trên nút tăng tốc. */
+    void setSpeed(int s) { speed_ = s < 1 ? 1 : s; }
     /** Ảnh riêng cho nút bắn (OpenBOR: BUTTON_OB_1..4); rỗng = BUTTON_A..F. */
     void setFireImages(const std::vector<std::string>& names) { fireImg_ = names; }
     /** Chữ cho nút bắn khi skin không có ảnh ở setFireImages (NES TB / TA, SNES X / Y / L / R) => BUTTON_BLANK + chữ. */
@@ -86,6 +89,7 @@ private:
     std::vector<Ctrl> ctrls_;
     int w_ = 0, h_ = 0, fire_ = 4;
     bool showFire_ = true, online_ = false;
+    int speed_ = 1;   // tốc độ game hiện tại (vẽ "x2" trên nút SPEED)
     std::vector<std::string> fireImg_, fireLbl_;
     bool coinSelect_ = false;
     float portTop_ = 0;
