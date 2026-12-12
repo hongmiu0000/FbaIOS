@@ -1,0 +1,12 @@
+﻿2026-12-12T15:09:05.3887110Z ##[group]Run actions/cache@v4
+2026-12-12T15:09:05.3888130Z with:
+2026-12-12T15:09:05.3888840Z   path: deps
+2026-12-12T15:09:05.3889910Z   key: deps-ca6b92f128c0fa079766ef090f73d285adc86707b6c35a9be8524aaaf23d62ec
+2026-12-12T15:09:05.3891540Z   enableCrossOsArchive: false
+2026-12-12T15:09:05.3892430Z   fail-on-cache-miss: false
+2026-12-12T15:09:05.3893280Z   lookup-only: false
+2026-12-12T15:09:05.3894050Z   save-always: false
+2026-12-12T15:09:05.3894810Z ##[endgroup]
+2026-12-12T15:09:05.4978240Z (node:1151) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-12T15:09:05.4984850Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-12T15:09:05.6728570Z Cache not found for input keys: deps-ca6b92f128c0fa079766ef090f73d285adc86707b6c35a9be8524aaaf23d62ec

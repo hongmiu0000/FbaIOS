@@ -50,9 +50,9 @@ open(dl_path, "w", encoding="utf-8", errors="surrogateescape").write("\n".join(d
 # trỏ tới 32 MB đầu của mask => nhân vật nằm ở nửa sau bị lỗi hình. Cách FbnHD làm: bit 15 của word 4 trong bảng
 # sprite = +0x1000000 (chỉ khi ROM màu sprite > 0x4FFFFFF byte, game thường không bị ảnh hưởng).
 SPR_ANCHOR = "boff += 0x800000; // Real hardware does not have this! Useful for some rom hacks."
-SPR_CODE = ("\t\t{\t// FBAONLINE_SPR32M: sprite > 32 MB (kovphsqj2026...), giong FbnHD\n"
-            "\t\t\textern INT32 nPGMSPRColROMLen;\n"
-            "\t\t\tif ((BURN_ENDIAN_SWAP_INT16(source[4]) & 0x8000) && (nPGMSPRColROMLen > 0x4ffffff)) boff += 0x1000000;\n"
+SPR_CODE = ("\t\t{\t// FBAONLINE_SPR32M: sprite > 32 MB (kovphsqj2026, kov2pshjzv...), giong FbnHD\n"
+            "\t\t\textern INT32 nPGMSPRColROMLen, nPGMSPRMaskROMLen;\n"
+            "\t\t\tif ((BURN_ENDIAN_SWAP_INT16(source[4]) & 0x8000) && (nPGMSPRMaskROMLen > 0x1000000 || nPGMSPRColROMLen > 0x4ffffff)) boff += 0x1000000;\n"
             "\t\t}")
 draw = os.path.join(src, "src", "burn", "drv", "pgm", "pgm_draw.cpp")
 t = open(draw, encoding="utf-8", errors="surrogateescape").read()
@@ -252,6 +252,15 @@ def fix_pgm_run(t):
     t = must_replace(t, "	if (!OldCodeMode)\n		if (pgm_z80_connect_bus == 0) return;",
         "	if (!OldCodeMode && !pgmZ80BusAlways)\n		if (pgm_z80_connect_bus == 0) return;", "pgm_run.cpp: z80 write")
     t = must_replace(t, "INT32 pgmExit()\n{", "INT32 pgmExit()\n{\n	pgmZ80BusAlways = 0;", "pgm_run.cpp: pgmExit")
+    t = must_replace(t,
+        "			if ((PGMSPRMaskROMLoad - PGMSPRMaskROM) == 0x1000000 && ri.nLen == 0x200000) { // pgm3in1",
+        "			bool is_pgm3in1 = (strncmp(BurnDrvGetTextA(DRV_NAME), \"pgm3in1\", 7) == 0);\n"
+        "			if (is_pgm3in1 && (PGMSPRMaskROMLoad - PGMSPRMaskROM) == 0x1000000 && ri.nLen == 0x200000) { // pgm3in1",
+        "pgm_run.cpp: pgm3in1 pre-load")
+    t = must_replace(t,
+        "			if ((PGMSPRMaskROMLoad - PGMSPRMaskROM) == 0x1000000 && ri.nLen == 0x200000) { // pgm3in1",
+        "			if (is_pgm3in1 && (PGMSPRMaskROMLoad - PGMSPRMaskROM) == 0x1000000 && ri.nLen == 0x200000) { // pgm3in1",
+        "pgm_run.cpp: pgm3in1 post-load")
     return t
 if edit(os.path.join(pgmdir, "pgm_run.cpp"), fix_pgm_run):
     print("+ pgm_run.cpp: pgmZ80BusAlways")
@@ -289,5 +298,31 @@ def fix_kovshpdde_drv(t):
     return t
 if edit(os.path.join(pgmdir, "d_pgm.cpp"), fix_kovshpdde_drv):
     print("+ d_pgm.cpp: kovshpdde bIcsEmptyIrq")
+
+# 8) [FbaPlayer] Khoa nhan dang loi: chi frontend cua FbaPlayer (engine.cpp) moi bat tay dung voi lõi.
+#    Loi bi copy sang app/frontend khac se bi retro_load_game tu choi (sau khi tat FBA_AUTH_FAILOPEN).
+#    An toan: neu khong tim thay cho sua thi DUNG build (sys.exit) thay vi am tham tao loi hong.
+APPLY_CORE_AUTH = True
+if APPLY_CORE_AUTH:
+    def add_core_auth(t):
+        if "fba_core_authed" in t:
+            return None
+        sig = "bool retro_load_game(const struct retro_game_info *info)"
+        i = t.find(sig)
+        if i < 0:
+            sys.exit("Khong tim thay 'retro_load_game' trong libretro.cpp (FBNeo doi code? bao lai de sua)")
+        helper = "#include <stdint.h>\n#include <string.h>\n\n" + rd(os.path.join(here, "patches", "core_auth.c")) + "\n"
+        t2 = t[:i] + helper + t[i:]
+        sig_i = t2.find(sig)
+        brace_i = t2.find("{", sig_i)
+        if brace_i < 0:
+            sys.exit("Khong tim thay dau '{' cua retro_load_game (bao lai de sua)")
+        return t2[:brace_i + 1] + "\n\tif (!fba_core_authed()) return false; // [FbaPlayer] khoa nhan dang loi\n" + t2[brace_i + 1:]
+
+    libretro_cpp = os.path.join(src, "src", "burner", "libretro", "libretro.cpp")
+    if not os.path.exists(libretro_cpp):
+        sys.exit("Khong thay src/burner/libretro/libretro.cpp (duong dan FBNeo doi? bao lai de sua)")
+    if edit(libretro_cpp, add_core_auth):
+        print("+ libretro.cpp: khoa nhan dang loi (core_auth, dang FAILOPEN=1 - che do thu nghiem, chua khoa that)")
 
 print("Xong.")
