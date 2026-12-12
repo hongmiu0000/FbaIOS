@@ -29,14 +29,43 @@ bool allowed(const std::string& p) {
     return low == "romindex.bin" || low == NOTE_FILE || low == CORE_DRIVERS_FILE ||
            (startsWith(low, "romdata/") && endsWithI(low, ".dat") && slashes == 1) ||
            (startsWith(low, "cheats/") && (endsWithI(low, ".ini") || endsWithI(low, ".dat") || endsWithI(low, ".zip")) && slashes == 1) ||
-           (low == "cores/win64/fbneo_libretro.dll");
+           (low == "cores/win64/fbneo_libretro.dll") ||
+           (low == "cores/win64/fbao_libretro.dll") ||
+           (low == "cores/win64/corever.txt");
 }
 }  // namespace
 
 std::string Patches::dir() const { return joinPath(base_, "patch"); }
 std::string Patches::cheatDir() const { return joinPath(dir(), "cheats"); }
+// So phiên bản "a.b.c": a<b => -1, a>b => 1, bằng => 0.
+static int cmpVer(const std::string& a, const std::string& b) {
+    auto pa = split(a, '.'), pb = split(b, '.');
+    for (size_t i = 0; i < std::max(pa.size(), pb.size()); ++i) {
+        int x = i < pa.size() ? atoi(pa[i].c_str()) : 0, y = i < pb.size() ? atoi(pb[i].c_str()) : 0;
+        if (x != y) return x < y ? -1 : 1;
+    }
+    return 0;
+}
+
+// corever.txt (trong thư mục vá) = phiên bản app sẽ kèm lõi vá đó. App hiện tại >= nó => app đã có lõi mới, bỏ lõi vá.
+bool Patches::coreSuperseded() const {
+    std::string cv = trim(readFile(joinPath(joinPath(joinPath(dir(), "cores"), "win64"), "corever.txt")));
+    return !cv.empty() && !appVer_.empty() && cmpVer(appVer_, cv) >= 0;
+}
+
 std::string Patches::core() const {
+    if (coreSuperseded()) return "";
     std::string c = joinPath(joinPath(joinPath(dir(), "cores"), "win64"), "fbneo_libretro.dll");
+#ifdef _WIN32
+    if (fileExists(c) && fileSize(c) > 1000000) return c;
+#endif
+    (void)c;
+    return "";
+}
+
+std::string Patches::fbaoCore() const {
+    if (coreSuperseded()) return "";
+    std::string c = joinPath(joinPath(joinPath(dir(), "cores"), "win64"), "fbao_libretro.dll");
 #ifdef _WIN32
     if (fileExists(c) && fileSize(c) > 1000000) return c;
 #endif
@@ -126,6 +155,9 @@ int Patches::syncNow() {
         auto& o = arr[i];
         std::string path = o["path"].str();
         if (!allowed(path)) continue;
+        std::string plow = lower(path);
+        // app đã kèm lõi mới >= bản vá => không tải lõi vá nữa (vòng dọn dẹp bên dưới sẽ xoá bản đã tải)
+        if (coreSuperseded() && (plow == "cores/win64/fbneo_libretro.dll" || plow == "cores/win64/fbao_libretro.dll")) continue;
         std::string id = o["id"].str();
         long long size = o["size"].i64(), tt = o["t"].i64();
         if (id.empty() || size <= 0 || size > 200LL * 1024 * 1024) continue;

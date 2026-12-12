@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "fbao.h"
+
 namespace fba {
 
 struct GameMeta { std::string name, title, year, company, parent, hardware; };
@@ -13,7 +15,7 @@ public:
     void load(const std::string& tsvPath);
     const GameMeta* get(const std::string& set) const { auto it = m_.find(set); return it == m_.end() ? nullptr : &it->second; }
     bool has(const std::string& set) const { return m_.count(set) > 0; }
-    std::string title(const std::string& set) const { auto g = get(set); return g ? g->title : set; }
+    std::string title(const std::string& set) const { auto g = get(set); if (g) return g->title; std::string f = Fbao::title(set); return f.empty() ? set : f; }
 private:
     std::map<std::string, GameMeta> m_;
 };

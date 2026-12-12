@@ -8,6 +8,12 @@ APP=$(find "$ROOT/build" -type d -name FbaOnline.app -path "*Release-iphoneos*" 
 mkdir -p "$APP/Frameworks"
 rm -rf "$APP/Frameworks/fbneo_libretro.framework"
 cp -R "$ROOT/deps/fbneo_libretro.framework" "$APP/Frameworks/"
+# lõi FBAO (khoá IGW): dựng ở workflow (deps/) hoặc dựng tại đây nếu chưa có; hỏng thì .ipa vẫn ra (chỉ thiếu game FBAO)
+if [ ! -f "$ROOT/deps/fbao_libretro.framework/fbao_libretro" ]; then
+    bash "$ROOT/tools/build_core_fbao_ios.sh" || echo "::warning::Dựng lõi FBAO cho iOS bị lỗi — .ipa chưa có lõi FBAO"
+fi
+rm -rf "$APP/Frameworks/fbao_libretro.framework"
+[ -f "$ROOT/deps/fbao_libretro.framework/fbao_libretro" ] && cp -R "$ROOT/deps/fbao_libretro.framework" "$APP/Frameworks/"
 # lõi OpenBOR (AnyBOR): dựng ở đây (bước này chạy sau khi lưu đệm deps được khôi phục, ios.yml không cần sửa);
 # dựng hỏng thì vẫn ra .ipa (chỉ thiếu game .pak) — xem log bước "Đóng gói .ipa"
 if [ ! -f "$ROOT/deps/anybor_libretro.framework/anybor_libretro" ]; then

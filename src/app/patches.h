@@ -33,6 +33,11 @@ public:
     std::string cheatDir() const;
     /** Lõi PC vá (rỗng = dùng lõi đi kèm). */
     std::string core() const;
+    std::string fbaoCore() const;   // lõi FBAO đã vá (nếu có)
+    /** Phiên bản app hiện tại (để bỏ lõi vá khi app đã kèm lõi mới hơn). */
+    void setAppVersion(const std::string& v) { appVer_ = v; }
+    /** App đã kèm lõi mới >= bản vá (corever.txt) => không dùng / tự xoá lõi vá. */
+    bool coreSuperseded() const;
     /** Driver chỉ có trong lõi (không có trong games.tsv / romindex), khai trong patch/coredrivers.txt. Chữ thường. */
     std::set<std::string> coreDrivers() const;
 
@@ -52,6 +57,7 @@ private:
     int syncNow();
     std::string base_;
     Config* cfg_ = nullptr;
+    std::string appVer_;
     std::thread th_;
     std::atomic<bool> running_{false};
     std::atomic<int> lastResult_{-2};

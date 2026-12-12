@@ -3,6 +3,7 @@
 #include "util.h"
 #include "gamedb.h"
 #include "romcloud.h"
+#include "fbao.h"
 
 #include <algorithm>
 #include <cstring>
@@ -101,13 +102,35 @@ static std::string safeCheatIni(std::string b) {
 static std::vector<std::string> runZips(const GameDb* db, const std::string& drv) {
     if (db && db->has(drv)) return neededZips(*db, drv);
     std::string s = lower(drv);
-    if (s == "kovytzy3" || s == "kovpluststd78" || s == "kovshpdde") return {drv, "pgm"};
+    if (Fbao::isCoreOnly(s)) return {drv, "pgm"};
     return {drv};
 }
 
-std::string Game::load(const Paths& p, const std::string& set, const std::string& datIn, const std::string& cheatIni, bool online, bool paused) {
+/** kovfbaob4 cần BIOS riêng kovfbaob4_bios.bin (đặt trong thư mục ROM) => chép vào thư mục system của lõi (giống Android). */
+static std::string prepareKovfbaob4Bios(const Game::Paths& p) {
+    std::string src = joinPath(p.romDir, "kovfbaob4_bios.bin");
+    std::string how = "Chép BIOS kovfbaob4 vào " + src + " (cùng thư mục ROM).";
+    std::string b = readFile(src);
+    if (b.empty()) return "Không tìm thấy hoặc không đọc được BIOS.\n" + how;
+    if (b.size() != 0x80000 || crc32Update(0, b.data(), b.size()) != 0x52327cc6u) return "BIOS không hợp lệ: cần 524288 byte, CRC32 52327cc6.\n" + how;
+    std::string dst = joinPath(p.system, "kovfbaob4_bios.bin");
+    if (readFile(dst) != b && !writeFile(dst, b)) return "Không chép được BIOS vào " + dst;
+    return "";
+}
+
+std::string Game::load(const Paths& pIn, const std::string& set, const std::string& datIn, const std::string& cheatIni, bool online, bool paused) {
     stop();
     set_ = set;
+    // bản FBAO: lõi riêng (framework fbao_libretro có khoá IGW), thư mục lưu riêng, chỉ chơi một mình (giống GameActivity bên Android)
+    Paths p = pIn;
+    if (Fbao::isSet(set)) {
+        if (online) return "Bản FBAO thử nghiệm chỉ hỗ trợ chơi một mình (giống app điện thoại).";
+        p.core = pIn.coreFbao;   // lõi FBAO kèm app
+        if (p.core.empty() || !fileExists(p.core)) return "Thiếu lõi FBAO: " + p.core + "\n(Hãy cập nhật bản .ipa mới có lõi FBAO.)";
+        std::string sub = Fbao::saveSub(set);
+        if (!sub.empty()) p.saves = joinPath(pIn.saves, sub);
+        if (Fbao::lowerAscii(set) == "kovfbaob4") { std::string e = prepareKovfbaob4Bios(p); if (!e.empty()) return e; }
+    }
     std::string zip = joinPath(p.romDir, set + ".zip");
     if (!fileExists(zip)) return "Không tìm thấy " + zip;
     std::string dat = datIn;

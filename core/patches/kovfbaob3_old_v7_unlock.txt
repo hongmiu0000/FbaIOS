@@ -1,0 +1,63 @@
+	// Unlock all characters. The charlist at 0x7a4d2c uses descriptor offset-4
+	// as a 1-based index into the eligibility table at 0x7a2bfc (subq #1, lsl #4,
+	// tst.l (a0,d0.l) at 0x7a25ac). Zero longword = selectable; nonzero = locked.
+	// Indices run 1..18, but table entry 18 (0x7a2d1c) overlaps code, so
+	// clearing the table cannot unlock char 18. Instead branch-patch both
+	// eligibility checks to always take the selectable path, and set the RAM
+	// bypass flag at 0x8227d3 (tst.b at 0x7a2596) that skips the check outright.
+	// The buffer is word-swapped; the original ROM zip remains unchanged.
+	static const struct { INT32 offset; UINT8 bytes[8]; } branches[] = {
+		// 0x7a25ac: tst.l (a0,d0.l); beq +2; moveq #0,d1 -> bra.b 0x7a25b4 + nops
+		{ 0x7a25ac - 0x100000, { 0x60, 0x06, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71 } },
+		// 0x7a0dda: tst.l (a0,d0.l); beq +6 -> bra.b 0x7a0de6 + nops
+		{ 0x7a0dda - 0x100000, { 0x60, 0x0a, 0x4e, 0x71, 0x4e, 0x71 } },
+	};
+	for (INT32 i = 0; i < 2; i++) {
+		for (INT32 j = 0; j < 8; j++) {
+			PGM68KROM[(branches[i].offset + j) ^ 1] = branches[i].bytes[j];
+		}
+	}
+	// NOP all runtime-RAM unlock gates. The ARM sets flags at 0x824d03/0c/0f/11
+	// to mark which chars are unlocked; the 68K render/select code branches on
+	// these flags. Full ROM scan found every TST.B on these flags; NOP each
+	// following beq/bne so the code always takes the unlocked path.
+	// Offsets are (ROM_address - 0x100000); buffer is word-swapped.
+	static const INT32 kovigwb3RamBranches[] = {
+		// --- render color vs gray (bne -> gray path) ---
+		0x7a2a0a - 0x100000,  // bne.b +0x70 (gray if 0x824d03 nonzero)
+		0x7a2a14 - 0x100000,  // bne.b +0x66 (gray if 0x824d0c nonzero)
+		// --- beq gates on 0x824d0f / 0x824d11 (flag==0 -> skip char) ---
+		0x7a07fc - 0x100000,
+		0x7a0dfc - 0x100000,
+		0x7a0e24 - 0x100000,
+		0x7a2faa - 0x100000,
+		0x7a2fd2 - 0x100000,
+		0x7a32a6 - 0x100000,
+		0x7a32f0 - 0x100000,
+		0x7a4030 - 0x100000,
+		0x7a40f0 - 0x100000,
+		0x7a4bf8 - 0x100000,
+		0x7a4f56 - 0x100000,
+		0x7a59d6 - 0x100000,
+		0x7a5a30 - 0x100000,
+		0x7a72aa - 0x100000,
+		0x7a7382 - 0x100000,
+		0x7a7b2a - 0x100000,
+		0x7a8208 - 0x100000,
+		0x7a82a4 - 0x100000,
+		0x7aa67e - 0x100000,
+		0x7ab5f6 - 0x100000,
+		0x7ac11e - 0x100000,
+		0x7ad438 - 0x100000,
+		0x7ad6c2 - 0x100000,
+		0x7ada8e - 0x100000,
+		0x7adaf6 - 0x100000,
+		0x7adb0c - 0x100000,
+		0x7b436e - 0x100000,
+		0x7b540a - 0x100000,
+		0x7b556e - 0x100000,
+	};
+	for (UINT32 i = 0; i < sizeof(kovigwb3RamBranches) / sizeof(kovigwb3RamBranches[0]); i++) {
+		PGM68KROM[(kovigwb3RamBranches[i] + 0) ^ 1] = 0x4e;
+		PGM68KROM[(kovigwb3RamBranches[i] + 1) ^ 1] = 0x71;
+	}

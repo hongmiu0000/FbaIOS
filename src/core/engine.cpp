@@ -211,6 +211,43 @@ std::string Engine::inputDescriptors() {
 }
 
 // ======================= environment =======================
+// Khoá nhận dạng lõi (giống engine Android): lõi FBNeo tự biên dịch (nhất là lõi FBAO có khoá) gửi nonce qua
+// lệnh riêng FBA_ENV_AUTH, frontend phải trả lời đúng thì lõi mới chịu nạp game. Nạp vào RetroArch / app libretro
+// khác sẽ trả lời sai => lõi tự từ chối. Trên PC (không phải Android) cert = 32 byte 0, lõi cũng dùng cert 0 nên khớp.
+#ifndef RETRO_ENVIRONMENT_PRIVATE
+#define RETRO_ENVIRONMENT_PRIVATE 0x20000
+#endif
+#define FBA_ENV_AUTH   (RETRO_ENVIRONMENT_PRIVATE | 0x7A)
+#define FBA_AUTH_MAGIC 0x46424131u   // 'FBA1'
+namespace {
+struct FbaAuth { uint32_t magic; uint8_t nonce[16]; uint8_t resp[32]; uint32_t ok; };
+// Bí mật chung với lõi FBAO (giấu, dựng lại lúc chạy — phải trùng y hệt igw_pc_secret trong lõi,
+// nếu không lõi FBAO sẽ từ chối nạp). "strings" trên exe không lộ ra 32 byte này.
+void igwPcSecret(uint8_t out[32]) {
+    static const uint8_t T[32] = {0xd5,0xbe,0xbf,0x4c,0x06,0x9c,0x13,0x89,0xa3,0x98,0x8a,0x37,0x77,0xad,0xf0,0xe3,0x56,0x0b,0x26,0xcd,0xe5,0x65,0x05,0xb0,0x58,0x4f,0xca,0x39,0xab,0x92,0xf5,0x95};
+    static const uint8_t M[8] = {0xef,0xa0,0x1c,0xc2,0x38,0xde,0x7f,0xab};
+    for (int i = 0; i < 32; i++) out[i] = (uint8_t)(T[i] ^ M[i & 7] ^ (uint8_t)(i * 0x2D + 0x11));
+}
+void fbaAuthResp(const uint8_t* n, uint8_t* out) {
+    static const uint8_t S[32] = {0x92,0x8a,0xba,0x49,0xf3,0x9b,0xd4,0x16,0xb3,0xef,0x9e,0x3b,0x86,0xe6,0x0a,0x09,0x77,0x3c,0xec,0x67,0x13,0x5e,0x18,0x45,0xc2,0xdb,0xd5,0x1a,0x81,0xbf,0x75,0xf0};
+    uint8_t cert[32];
+    igwPcSecret(cert);   // PC: cert = bí mật chung, trùng với nhánh non-Android của lõi FBAO
+    uint8_t st[32];
+    for (int i = 0; i < 32; i++) st[i] = S[i] ^ n[i & 15] ^ cert[i];
+    for (int r = 0; r < 6; r++) {
+        uint8_t nx[32];
+        for (int i = 0; i < 32; i++) {
+            uint8_t a = st[i], b = st[(i * 7 + r + 1) & 31];
+            uint8_t x = (uint8_t)((a + b + r * 31 + i * 13) & 0xFF);
+            x ^= (uint8_t)((a << 3) | (a >> 5));
+            nx[i] = x;
+        }
+        for (int i = 0; i < 32; i++) st[i] = nx[i];
+    }
+    for (int i = 0; i < 32; i++) out[i] = st[i];
+}
+}  // namespace
+
 bool Engine::env(unsigned cmd, void* data) {
     const unsigned c = cmd & ~EXP;
     switch (c) {
@@ -377,6 +414,13 @@ bool Engine::env(unsigned cmd, void* data) {
         case RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY:
         case RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE:
             return true;
+        case FBA_ENV_AUTH: {
+            auto* a = static_cast<FbaAuth*>(data);
+            if (!a || a->magic != FBA_AUTH_MAGIC) return false;
+            fbaAuthResp(a->nonce, a->resp);
+            a->ok = 1;
+            return true;
+        }
         default:
             // RUMBLE, VFS, DISK_CONTROL, AUDIO_BUFFER_STATUS, HW_RENDER...: không hỗ trợ
             return false;
@@ -453,8 +497,7 @@ bool Engine::copyFrame(std::vector<uint32_t>& out, int& w, int& h) {
 
 // ======================= audio =======================
 void Engine::onAudio(const int16_t* data, size_t frames) {
-    if (replayOn_.load(std::memory_order_relaxed) && replaySpeed_.load(std::memory_order_relaxed) > 1 && running_.load()
-        && !paused_.load()) return;   // xem lại tua nhanh: bỏ tiếng
+    if (effSpeed() > 1 && running_.load() && !paused_.load()) return;   // tua nhanh (xem lại / tăng tốc game): bỏ tiếng
     size_t head = rHead_.load(std::memory_order_relaxed);
     size_t tail = rTail_.load(std::memory_order_acquire);
     size_t space = kRing - (head - tail);
@@ -663,6 +706,7 @@ void Engine::teardown() {
     r_mem_data_ = nullptr;
     r_mem_size_ = nullptr;
     sramPath_.clear();
+    resetIgsHud();
 }
 
 void Engine::loadSramFile() {
@@ -747,7 +791,7 @@ void Engine::runLoop() {
         if (netOn_.load() && !netStep()) continue;  // online: chờ phím của người khác
         if (replayOn_.load() && !replayStep()) { paused_.store(true); continue; }  // xem lại: hết trận thì dừng
         const FrameInfo fi = frameInfo();
-        const int speed = replayOn_.load() ? replaySpeed_.load() : 1;
+        const int speed = effSpeed();
         const bool audioDriven = speed == 1 && (nowMs() - lastPullMs_.load()) < 250;
         if (audioDriven) {
             // Đồng bộ theo âm thanh: giữ bộ đệm ~3 khung hình
@@ -772,6 +816,7 @@ void Engine::runLoop() {
             service_.store(sv >= SERVICE_RESET_AT + SERVICE_HOLD_AFTER ? 0 : sv + 1);
         }
         r_run_();
+        updateIgsHud();
         advanceInput();
         framesRun_.fetch_add(1);
         if (netOn_.load()) {
@@ -1112,4 +1157,235 @@ int Engine::replayExportFrame(uint8_t* yuv, int W, int H, int16_t* audio, int ma
         return true;
     });
     return result;
+}
+
+// ======================= HUD trợ lý game IGW / IGS =======================
+namespace {
+struct IgsHudLayout {
+    uint32_t enemyCountOff;
+    int maxSlots;
+    uint32_t camXOff, camYOff;
+    uint32_t stride;
+    uint32_t xOff, yOff, zOff, hpOff;
+    uint32_t uidHiOff, uidLoOff;
+    uint32_t activeOff;      // 0 = không kiểm tra byte trạng thái
+    uint8_t activeMode;      // 0 = không kiểm tra, 1 = != 0 (KOV1), 2 = == 2 (Tây Du / ORLEGEND)
+    uint8_t invMode;         // 0 = không đọc, 1 = 2 tab chuẩn, 2 = 3 tab mở rộng (kovigw26/kovshpdde)
+    uint32_t invBase;        // 0 = không đọc kho đồ
+    uint32_t invPlayerStride;
+};
+
+static const IgsHudLayout kIgsLayouts[] = {
+    // 1: PROF_KOV_YTZY (kovytzy, kovigwb5, kovigwb6, kovigwb6_vi)
+    { 0xdccf, 8, 0x13522, 0x13524, 0x1b6, 0xcf32, 0xcf34, 0xcf36, 0xcf7c, 0xcf6a, 0xcf6c, 0, 0, 1, 0x12a22, 0xa4 },
+    // 2: PROF_KOV_SHP (kovshp, kovigwb2, kovigwb3, kovigwb8...)
+    { 0xdcef, 8, 0x135f2, 0x135f4, 0x1ba, 0xcf32, 0xcf34, 0xcf36, 0xcf7c, 0xcf6a, 0xcf6c, 0, 0, 1, 0x12af2, 0xa4 },
+    // 3: PROF_KOV_SH (kovsh, kovqhsgs...)
+    { 0xdc4e, 8, 0x133fc, 0x133fe, 0x1a6, 0xcf32, 0xcf34, 0xcf36, 0xcf7c, 0xcf44, 0xcf46, 0, 0, 0, 0, 0 },
+    // 4: PROF_KOV_PLUS (kov, kov114, kov115, kovplus, kovsgqyz, kovigwb4...)
+    { 0xdbfb, 8, 0x132f6, 0x132f8, 0x19c, 0xcf2e, 0xcf30, 0xcf32, 0xcf78, 0xcf40, 0xcf42, 0, 0, 1, 0x12846, 0x98 },
+    // 5: PROF_KOV2 (kov2, kov2p, kovigwb7) - xử lý riêng qua ARM SHARE RAM
+    { 0, 8, 0xf5cc, 0xf5d2, 0x400, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    // 6: PROF_ORLEGEND (c223 đọc camY = 0x1c48e, camX = 0x1c490)
+    { 0xc06f, 8, 0x1c490, 0x1c48e, 0x13e, 0x11a40, 0x11a42, 0x11a44, 0x11a88, 0x11a76, 0x11a78, 0x11a31, 2, 0, 0, 0 },
+    // 7: PROF_OLDS100
+    { 0x13729, 8, 0x1791c, 0x1791e, 0x170, 0x12bbc, 0x12bbe, 0x12bc0, 0x12c06, 0x12bf4, 0x12bf6, 0x12bad, 2, 0, 0, 0 },
+    // 8: PROF_OLDS103 (c223 đọc camX = 0xd8bc, camY = 0xd8be)
+    { 0x13dcd, 8, 0xd8bc, 0xd8be, 0x170, 0x13260, 0x13262, 0x13264, 0x132aa, 0x13298, 0x1329a, 0x13251, 2, 0, 0, 0 },
+    // 9: PROF_OLDSPLUS (c223 đọc camX = 0xd764, camY = 0xd766)
+    { 0x13d13, 8, 0xd764, 0xd766, 0x184, 0x13106, 0x13108, 0x1310a, 0x13150, 0x1313e, 0x13140, 0x130f7, 2, 0, 0, 0 },
+    // 10: PROF_KOV_SHP_289 (kovigw26, kovshpdde...) - 3 tab kho đồ mở rộng tại 0x1eb00 (stride 0xbc)
+    { 0xdcef, 8, 0x135f2, 0x135f4, 0x1ba, 0xcf32, 0xcf34, 0xcf36, 0xcf7c, 0xcf6a, 0xcf6c, 0, 0, 2, 0x1eb00, 0xbc },
+};
+
+inline uint8_t rd8(const uint8_t* p, size_t sz, uint32_t off) {
+    return off < sz ? p[off] : 0;
+}
+
+inline uint16_t rd16(const uint8_t* p, size_t sz, uint32_t off) {
+    uint32_t a = off & ~1u;
+    if (a + 1 >= sz) return 0;
+    uint16_t v;
+    memcpy(&v, p + a, 2);
+    return v;
+}
+}  // namespace
+
+void Engine::resetIgsHud() {
+    hudProfile_.store(0, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lk(hudMu_);
+    memset(hudBuf_, 0, sizeof(hudBuf_));
+    memset(hudPendingDmg_, 0, sizeof(hudPendingDmg_));
+    memset(hudPrevHp_, 0, sizeof(hudPrevHp_));
+    memset(hudMaxHp_, 0, sizeof(hudMaxHp_));
+    memset(hudPrevUid_, 0, sizeof(hudPrevUid_));
+    hudSeq_ = 0;
+}
+
+void Engine::setIgsHudProfile(int profile) {
+    if (profile < 0 || profile > 10) profile = 0;
+    {
+        std::lock_guard<std::mutex> lk(hudMu_);
+        memset(hudBuf_, 0, sizeof(hudBuf_));
+        memset(hudPendingDmg_, 0, sizeof(hudPendingDmg_));
+        memset(hudPrevHp_, 0, sizeof(hudPrevHp_));
+        memset(hudMaxHp_, 0, sizeof(hudMaxHp_));
+        memset(hudPrevUid_, 0, sizeof(hudPrevUid_));
+    }
+    hudProfile_.store(profile, std::memory_order_release);
+}
+
+void Engine::updateIgsHud() {
+    const int prof = hudProfile_.load(std::memory_order_relaxed);
+    if (prof <= 0 || prof > 10 || !r_mem_data_ || !r_mem_size_) return;
+    const uint8_t* ram = (const uint8_t*)r_mem_data_(RETRO_MEMORY_SYSTEM_RAM);
+    const size_t ramSz = r_mem_size_(RETRO_MEMORY_SYSTEM_RAM);
+    if (!ram || ramSz < 0x18000) return;
+
+    const IgsHudLayout& L = kIgsLayouts[prof - 1];
+    const uint16_t camX = rd16(ram, ramSz, L.camXOff);
+    const uint16_t camY = rd16(ram, ramSz, L.camYOff);
+
+    int32_t out[kHudSize] = {};
+    out[2] = prof;
+
+    // Kho đồ đang chọn cho P1..P4
+    if (L.invMode == 1 && L.invBase != 0) {
+        for (int p = 0; p < 4; ++p) {
+            uint32_t base = L.invBase + (uint32_t)p * L.invPlayerStride;
+            if (base + 0x32 >= ramSz) continue;
+            uint8_t face = rd8(ram, ramSz, base + 0x31);
+            uint8_t cnt = face ? rd8(ram, ramSz, base + 0x24) : rd8(ram, ramSz, base + 0x25);
+            uint8_t idx = face ? rd8(ram, ramSz, base + 0x26) : rd8(ram, ramSz, base + 0x27);
+            if (cnt > 0 && idx < cnt && idx < 9) {
+                uint32_t slot = (face ? (base + 0x12) : base) + (uint32_t)idx * 2;
+                out[4 + p] = (int32_t)rd8(ram, ramSz, slot + 1);
+                out[8 + p] = (int32_t)rd8(ram, ramSz, slot);
+            }
+        }
+    } else if (L.invMode == 2 && L.invBase != 0) {
+        // Bố cục 3 tab vật phẩm (kovigw26 / kovshpdde) tại 0x1eb00, stride 0xbc
+        for (int p = 0; p < 4; ++p) {
+            uint32_t base = L.invBase + (uint32_t)p * L.invPlayerStride;
+            if (base + 0xb0 >= ramSz) continue;
+            uint8_t face = rd8(ram, ramSz, base + 0xaf);
+            uint8_t cnt = 0, idx = 0;
+            uint32_t tbl = 0;
+            if (face == 0) {
+                cnt = rd8(ram, ramSz, base + 0x9d);
+                idx = rd8(ram, ramSz, base + 0x9e);
+                tbl = base + 0x66;
+            } else if (face == 1) {
+                cnt = rd8(ram, ramSz, base + 0x9c);
+                idx = rd8(ram, ramSz, base + 0xa1);
+                tbl = base + 0x78;
+            } else if (face == 2) {
+                cnt = rd8(ram, ramSz, base + 0x9f);
+                idx = rd8(ram, ramSz, base + 0xa0);
+                tbl = base + 0x8a;
+            }
+            if (tbl != 0 && cnt > 0 && idx < cnt && idx < 9) {
+                uint32_t slot = tbl + (uint32_t)idx * 2;
+                out[4 + p] = (int32_t)rd8(ram, ramSz, slot + 1);
+                out[8 + p] = (int32_t)rd8(ram, ramSz, slot);
+            }
+        }
+    }
+
+    // Luôn quét toàn bộ L.maxSlots (0..7) để không bị mất tướng/địch cuối khi enemyCount giảm còn 1
+    int scanSlots = L.maxSlots;
+    const uint8_t* arm = nullptr;
+    if (prof == 5) {
+        // KOV2 / KOV2P / kovigwb7: vùng PGMARMShareRAM nằm liền sau PGM68KRAM + RamZ80 (pgm_run.cpp)
+        if (ramSz != 0x20000) return;
+        arm = ram + 0x30000;
+    } else if (L.activeMode == 0 && L.enemyCountOff != 0) {
+        // Bảo vệ khi đang ở màn hình BIOS / chưa vào trận (giá trị rác > 15)
+        if (rd8(ram, ramSz, L.enemyCountOff) > 15) scanSlots = 0;
+    }
+    out[1] = scanSlots;
+
+    std::lock_guard<std::mutex> lk(hudMu_);
+    for (int i = 0; i < 16; ++i) {
+        if (i >= scanSlots) {
+            hudPrevHp_[i] = 0;
+            hudMaxHp_[i] = 0;
+            hudPrevUid_[i] = 0;
+            continue;
+        }
+        int32_t hp = 0;
+        int32_t sx = 0, sy = 0;
+        uint32_t uid = 0;
+        if (prof == 5) {
+            uint32_t s = (uint32_t)i * 0x400;
+            uint16_t st = rd16(arm, 0x10000, 0x7050 + s);
+            if (st != 0xb) {
+                hp = (int32_t)rd16(arm, 0x10000, 0x706c + s);
+                sx = (int32_t)(int16_t)(rd16(arm, 0x10000, 0x7020 + s) - camX);
+                sy = (int32_t)(int16_t)(rd16(arm, 0x10000, 0x7022 + s) - camY)
+                   + (int32_t)(int16_t)rd16(arm, 0x10000, 0x7024 + s);
+                uid = (uint32_t)(i + 1);
+            }
+        } else {
+            uint32_t s = (uint32_t)i * L.stride;
+            uint8_t act = L.activeOff ? rd8(ram, ramSz, L.activeOff + s) : 2;
+            int32_t rawHp = (int32_t)rd16(ram, ramSz, L.hpOff + s);
+            uint32_t rawUid = ((uint32_t)rd16(ram, ramSz, L.uidHiOff + s) << 16)
+                            | (uint32_t)rd16(ram, ramSz, L.uidLoOff + s);
+            bool ok = false;
+            if (L.activeMode == 1) {
+                ok = (act != 0) && (rawHp > 0);
+            } else if (L.activeMode == 2) {
+                // Giữ thanh máu và maxHp khi địch bị đánh ngã (act tạm đổi từ 2 sang 0 hoặc trạng thái ngã khác)
+                ok = (rawHp > 0) && (act == 2 || (rawUid != 0 && rawUid == hudPrevUid_[i]));
+            } else {
+                ok = (rawHp > 0);
+            }
+            if (ok) {
+                hp = rawHp;
+                uid = rawUid;
+                sx = (int32_t)(int16_t)(rd16(ram, ramSz, L.xOff + s) - camX);
+                sy = (int32_t)(int16_t)(rd16(ram, ramSz, L.yOff + s) - camY)
+                   + (int32_t)(int16_t)rd16(ram, ramSz, L.zOff + s);
+            }
+        }
+
+        if (uid != 0 && uid == hudPrevUid_[i]) {
+            if (hp < hudPrevHp_[i] && hp >= 0) {
+                int32_t dmg = hudPrevHp_[i] - hp;
+                if (dmg > 0 && dmg <= 5000) hudPendingDmg_[i] += dmg;
+            }
+            if (hp > hudMaxHp_[i]) hudMaxHp_[i] = hp;
+        } else if (hp > 0) {
+            hudMaxHp_[i] = hp;
+            hudPrevUid_[i] = uid;
+        } else {
+            hudMaxHp_[i] = 0;
+            hudPrevUid_[i] = 0;
+        }
+        hudPrevHp_[i] = hp;
+
+        int32_t* slot = &out[16 + i * 6];
+        slot[0] = hp;
+        slot[1] = hudMaxHp_[i];
+        slot[2] = sx;
+        slot[3] = sy;
+        slot[4] = hudPendingDmg_[i];
+        slot[5] = (int32_t)uid;
+    }
+    out[0] = (int32_t)(++hudSeq_);
+    memcpy(hudBuf_, out, sizeof(hudBuf_));
+}
+
+bool Engine::readIgsHud(int32_t* out, int len) {
+    if (!out || len < kHudSize || hudProfile_.load(std::memory_order_relaxed) <= 0) return false;
+    std::lock_guard<std::mutex> lk(hudMu_);
+    if (!hudSeq_) return false;
+    memcpy(out, hudBuf_, sizeof(hudBuf_));
+    for (int i = 0; i < 16; ++i) {
+        out[16 + i * 6 + 4] = hudPendingDmg_[i];
+        hudPendingDmg_[i] = 0;
+        hudBuf_[16 + i * 6 + 4] = 0;
+    }
+    return true;
 }

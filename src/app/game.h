@@ -24,7 +24,7 @@ std::vector<CoreOpt> parseOptions(const std::string& s);
 
 class Game {
 public:
-    struct Paths { std::string core, system, saves, romDir, patchCheats, openborCore, nesCore, snesCore, ps1Core; };
+    struct Paths { std::string core, system, saves, romDir, patchCheats, openborCore, nesCore, snesCore, ps1Core, coreFbao; };
     /** dat: "" = driver gốc, "//@alias:<drv>" = chạy dưới tên driver, khác = RomData. cheatIni: cheat của chủ phòng (nếu có). */
     std::string load(const Paths& p, const std::string& set, const std::string& dat, const std::string& cheatIni, bool online, bool paused = false);
     void stop();

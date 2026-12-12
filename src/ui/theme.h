@@ -29,6 +29,8 @@ ImFont* fontSmall();   // 15 px — chữ phụ
 
 /** Icon PNG trong data/ (vd "ui/back.png", "menu_icons/save.png"). 0 nếu thiếu file. */
 ImTextureID icon(const std::string& rel);
+/** Icon PNG theo đường dẫn tuyệt đối (HUD vật phẩm IGS cạnh app). 0 nếu thiếu file. */
+ImTextureID iconFile(const std::string& path);
 
 /** Ảnh PNG/JPEG/BMP trong bộ nhớ => texture (0 nếu lỗi). */
 ImTextureID textureFromImage(const std::string& bytes, int* w = nullptr, int* h = nullptr);

@@ -39,6 +39,8 @@
 #include "app/selfupdate.h"
 #include "app/romdata.h"
 #include "app/rommatch.h"
+#include "app/igshud.h"
+#include "app/fbao.h"
 #include "app/http.h"
 #include "app/json.h"
 #include <atomic>
@@ -140,6 +142,7 @@ struct App {
     int smooth = 1;              // làm mịn hình game: 1 Mượt (bilinear), 3 AI nhẹ (giống app Android; bản cũ 0 = tắt => Mượt)
     std::vector<uint32_t> frameCopy, aiBuf;   // AI nhẹ: chép khung rồi phóng x2 ngoài khoá của lõi
     int aspectMode = 0;          // tỉ lệ khung hình: 0 gốc, 1 4:3, 2 16:9, 3 full (căng hết cửa sổ)
+    bool hudHp = true, hudDmg = true, hudItem = true;   // HUD trợ lý IGS: máu địch · sát thương · vật phẩm (chỉ game IGS)
     // voice chat
     VoiceChat voice;
     bool voiceOn = true;
@@ -494,6 +497,7 @@ static void openAudio() {
 static void closeAudio() { if (A.audio) { SDL_CloseAudioDevice(A.audio); A.audio = 0; } }
 
 // ---------------------------------------------------------------- vào / ra game
+static void applyIgsHud();   // bật HUD trợ lý IGS theo game vừa nạp (định nghĩa sau)
 static void enterGame() {
     openAudio();
     reloadGameKeys();
@@ -501,6 +505,8 @@ static void enterGame() {
     A.screen = App::PLAYING;
     A.menuOpen = false;
     applyTurbo();
+    Engine::get().gameSpeed(1);   // mỗi game bắt đầu ở tốc độ x1
+    applyIgsHud();                // bật HUD nếu là game IGS hỗ trợ
 #ifdef FBA_IOS
     iosKeepAwake(true);
     g_pad.releaseAll();
@@ -790,6 +796,8 @@ static void tickOnline() {
 }
 
 // ---------------------------------------------------------------- vẽ game
+static SDL_FRect g_gameRect{0, 0, 0, 0};   // khung hình game trên màn hình (điểm giao diện) — HUD IGS vẽ đè theo khung này
+
 static void drawGame(SDL_Renderer* r, int W, int H, int top) {
     auto& e = Engine::get();
     uint64_t serial = A.frameSerial;
@@ -835,6 +843,11 @@ static void drawGame(SDL_Renderer* r, int W, int H, int top) {
         g_videoBottomPx = dst.y + dh;
     } else g_videoBottomPx = 0;
 #endif
+    {   // khung hình game theo điểm giao diện (HUD IGS vẽ đè): đổi từ điểm ảnh sang điểm ImGui
+        float sc = ImGui::GetIO().DisplaySize.x > 0 ? W / ImGui::GetIO().DisplaySize.x : 1.f;
+        if (sc <= 0.f) sc = 1.f;
+        g_gameRect = SDL_FRect{dst.x / sc, dst.y / sc, dst.w / sc, dst.h / sc};
+    }
     if (rot) {   // màn dọc: vẽ khung chưa xoay rồi quay
         float rw = dh, rh = dw;   // kích thước trước khi xoay
         SDL_FRect d2{(W - rw) / 2, dst.y + (dh - rh) / 2, rw, rh};
@@ -848,7 +861,7 @@ static bool g_fullscreen = false;
 static SDL_Window* g_win = nullptr;
 static float g_menuH = 0;
 static bool g_showPatchNotes = false;
-static bool g_showAbout = false, g_showHelp = false, g_showDriveDl = false, g_showKeys = false, g_showTurbo = false;
+static bool g_showAbout = false, g_showHelp = false, g_showDriveDl = false, g_showKeys = false, g_showTurbo = false, g_showHud = false;
 static bool g_infoOpen = false;
 static RomEntry g_info;
 static int g_onlineTab = 0;
@@ -2599,17 +2612,18 @@ static void doReset() {
 static void doSave() { openSlots(true); }    // bảng 8 ô lưu (giống Android)
 static void doLoad() { openSlots(false); }
 
-enum Panel { P_NONE, P_DIP, P_CHEAT, P_COMBO, P_MACRO, P_KEYS, P_TURBO };
+enum Panel { P_NONE, P_DIP, P_CHEAT, P_COMBO, P_MACRO, P_KEYS, P_TURBO, P_HUD };
 static void openPanel(Panel p) {
     A.menuOpen = true;
-    bool same = (p == P_DIP && A.showDip) || (p == P_CHEAT && A.showCheat) || (p == P_COMBO && A.showCombo) || (p == P_MACRO && A.showMacro) || (p == P_KEYS && g_showKeys) || (p == P_TURBO && g_showTurbo);
-    A.showDip = A.showCheat = A.showCombo = A.showMacro = g_showKeys = g_showTurbo = false;
+    bool same = (p == P_DIP && A.showDip) || (p == P_CHEAT && A.showCheat) || (p == P_COMBO && A.showCombo) || (p == P_MACRO && A.showMacro) || (p == P_KEYS && g_showKeys) || (p == P_TURBO && g_showTurbo) || (p == P_HUD && g_showHud);
+    A.showDip = A.showCheat = A.showCombo = A.showMacro = g_showKeys = g_showTurbo = g_showHud = false;
     if (same) return;
     if (p == P_CHEAT && A.game.netActive() && A.game.netSlot() != 0) { toast("Chỉ chủ phòng mới bật cheat được"); return; }
     if (p == P_DIP) A.showDip = true;
     if (p == P_CHEAT) A.showCheat = true;
     if (p == P_KEYS) g_showKeys = true;
     if (p == P_TURBO) g_showTurbo = true;
+    if (p == P_HUD) g_showHud = true;
     if (p == P_COMBO) { A.showCombo = true; A.comboEdit = loadCombos(A.cfg, A.game.set()); A.comboOrig = A.comboEdit; }
     if (p == P_MACRO) { A.showMacro = true; A.macroProj.clear(); A.macroEditIdx = -2; A.newProject = false; }
 }
@@ -2896,12 +2910,70 @@ static void uiMacro() {
     }
 }
 
+// ---- Tăng tốc game (giống Android): nút ảo trên màn hình, x1 → x2 → x4 → x8 (chỉ khi chơi một mình) ----
+static const int kSpeeds[] = {1, 2, 4, 8};
+static bool soloSpeedAllowed() { return !A.game.netActive() && !A.replayOn; }
+static void setGameSpeed(int s) {
+    if (!soloSpeedAllowed()) s = 1;
+    Engine::get().gameSpeed(s);
+}
+static void cycleGameSpeed() {
+    if (!soloSpeedAllowed()) { toast("Tăng tốc chỉ dùng khi chơi một mình"); return; }
+    int cur = Engine::get().gameSpeed(), i = 0;
+    while (i < 4 && kSpeeds[i] != cur) ++i;
+    setGameSpeed(kSpeeds[(i + 1) % 4]);
+    toast("Tốc độ game: x" + std::to_string(Engine::get().gameSpeed()));
+}
+
+// ---- HUD trợ lý IGS: máu kẻ địch / số sát thương / vật phẩm (chỉ game IGS PGM) ----
+static int g_hudProfile = 0;   // hồ sơ HUD của game đang chơi (0 = game không hỗ trợ)
+static void applyIgsHud() {
+    std::string parent;
+    if (auto g = A.db.get(A.game.set())) parent = g->parent;
+    g_hudProfile = IgsHud::profileFor(A.game.set(), parent);
+    bool on = g_hudProfile != IgsHud::PROF_NONE && (A.hudHp || A.hudDmg || (IgsHud::supportsItems(g_hudProfile) && A.hudItem));
+    Engine::get().setIgsHudProfile(on ? g_hudProfile : 0);
+}
+static void uiHudPanel() {
+    bool changed = false;
+    if (ImGui::Checkbox("Thanh máu kẻ địch", &A.hudHp)) changed = true;
+    if (ImGui::Checkbox("Số sát thương bay lên", &A.hudDmg)) changed = true;
+    if (IgsHud::supportsItems(g_hudProfile)) {
+        if (ImGui::Checkbox("Vật phẩm đang chọn (P1–P4)", &A.hudItem)) changed = true;
+    }
+    ui::subText("Icon vật phẩm lấy từ thư mục igs_items cạnh app (thiếu thì hiện mã).");
+    if (changed) {
+        A.cfg.set("hud_hp", A.hudHp ? "1" : "0");
+        A.cfg.set("hud_dmg", A.hudDmg ? "1" : "0");
+        A.cfg.set("hud_item", A.hudItem ? "1" : "0");
+        A.cfg.save();
+        applyIgsHud();
+    }
+}
+
+#include "ui_hud.inc"
+
 static void uiGameOverlay(int W, int H, float top) {
     if (A.game.netActive() || A.replayOn) nameBar(W, top);
     uiRoomPanel(W, H, top);
     uiGameChat(W, H);
     uiReplayBar(W, H);
     if (A.screen != App::PLAYING) return;
+    hudPoll();
+    uiIgsHud();
+#ifdef FBA_IOS
+    // Nút tăng tốc ảo trên màn hình (giống Android): chạm để đổi x1 → x2 → x4 → x8. Chỉ khi chơi một mình, menu đóng, không chỉnh phím ảo.
+    if (!A.menuOpen && A.game.loaded() && soloSpeedAllowed() && A.pending == App::NONE && !g_pad.editing()) {
+        int cur = Engine::get().gameSpeed(); if (cur < 1) cur = 1;
+        char lb[8]; snprintf(lb, sizeof lb, "x%d", cur);
+        ImGui::SetNextWindowPos(ImVec2(W * .5f, top + 6.f), ImGuiCond_Always, ImVec2(.5f, 0));
+        ImGui::SetNextWindowBgAlpha(0.f);
+        ImGui::Begin("##spd", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBackground);
+        if (cur > 1 ? ui::orange(lb, ImVec2(62, 42)) : ui::soft(lb, ImVec2(62, 42))) cycleGameSpeed();
+        ImGui::End();
+    }
+#endif
     if (A.pending == App::JOIN_CONNECT || A.pending == App::CREATE_CONNECT || A.pending == App::JOIN_INFO) {
         ImGui::SetNextWindowPos(ImVec2(W / 2.f, H / 2.f), 0, ImVec2(.5f, .5f));
         fitWindowSize(ImVec2(360, 0));
@@ -2975,6 +3047,7 @@ static void uiGameOverlay(int W, int H, float top) {
         for (auto& it : items) if (it.act == 5 && (pak || ps1)) it.name = "Tuỳ chọn";   // OpenBOR: chọn engine…; PS1: BIOS, đọc đĩa…
     }
     items.insert(items.end() - 1, It{"menu_icons/pad_edit.png", "Chỉnh phím ảo", 12, false, false});
+    if (g_hudProfile) items.insert(items.end() - 1, It{"menu_icons/dip.png", "Trợ lý", 13, g_showHud, false});   // HUD IGS: chỉ game hỗ trợ
 #endif
 #ifdef FBA_IOS
     const int cols = portrait() ? 4 : 6;
@@ -3004,6 +3077,7 @@ static void uiGameOverlay(int W, int H, float top) {
         case 11: leaveGame(); ImGui::End(); return;
 #ifdef FBA_IOS
         case 12: g_pad.setEditing(true); A.menuOpen = false; break;   // kéo thả phím ảo
+        case 13: openPanel(P_HUD); break;   // HUD trợ lý IGS
 #endif
     }
     {   // tỉ lệ màn hình (F9)
@@ -3036,10 +3110,10 @@ static void uiGameOverlay(int W, int H, float top) {
     ImGui::End();
     // iPhone (giống Android): Tuỳ chọn / DIP / Cheat / Phím gộp / Macro / Ánh xạ phím / Auto click mở thành cửa sổ riêng
     // nảy lên giữa màn hình (không nhét dưới menu — xoay ngang bị che), bấm Xong là đóng
-    if (A.menuOpen && (A.showCombo || A.showMacro || A.showDip || A.showCheat || g_showKeys || g_showTurbo)) {
+    if (A.menuOpen && (A.showCombo || A.showMacro || A.showDip || A.showCheat || g_showKeys || g_showTurbo || g_showHud)) {
         const bool coreOpt = A.game.pak() || A.game.consoleSys() == SYS_PS1;
         const char* title = A.showDip ? (A.game.pak() ? "Tuỳ chọn OpenBOR" : coreOpt ? "Tuỳ chọn PS1" : "DIP switch")
-                          : A.showCheat ? "Cheat" : A.showCombo ? "Phím gộp" : A.showMacro ? "Macro" : g_showKeys ? "Ánh xạ phím" : "Auto click";
+                          : A.showCheat ? "Cheat" : A.showCombo ? "Phím gộp" : A.showMacro ? "Macro" : g_showKeys ? "Ánh xạ phím" : g_showHud ? "Trợ lý IGS" : "Auto click";
         if (!ImGui::IsPopupOpen("##panelpop")) ImGui::OpenPopup("##panelpop");
         float pw = std::min(640.f, W - 20.f), ph = (H - 20.f) * (portrait() ? 0.8f : 0.94f);
         ImGui::SetNextWindowPos(ImVec2(W * .5f, H * .5f), ImGuiCond_Always, ImVec2(.5f, .5f));
@@ -3047,7 +3121,7 @@ static void uiGameOverlay(int W, int H, float top) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 14));
         if (ImGui::BeginPopupModal("##panelpop", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
             ImGui::PopStyleVar();
-            auto close = [] { A.showDip = A.showCheat = A.showCombo = A.showMacro = g_showKeys = g_showTurbo = false; A.waitKey = -1; };
+            auto close = [] { A.showDip = A.showCheat = A.showCombo = A.showMacro = g_showKeys = g_showTurbo = g_showHud = false; A.waitKey = -1; };
             float cw = ImGui::GetContentRegionAvail().x;
             ImGui::PushFont(ui::fontBig());
             ImGui::AlignTextToFramePadding();
@@ -3062,9 +3136,10 @@ static void uiGameOverlay(int W, int H, float top) {
             if (A.showDip || A.showCheat) optionList(A.showDip ? coreOptPrefix() : "fbneo-cheat-", A.showCheat);
             if (g_showKeys) keysCards(ImGui::GetContentRegionAvail().x - 4);
             if (g_showTurbo) uiTurboPanel();
+            if (g_showHud) uiHudPanel();
             ImGui::EndChild();
             if (!comboOnly && ui::orange("Xong", ImVec2(cw, 44))) close();
-            if (!(A.showCombo || A.showMacro || A.showDip || A.showCheat || g_showKeys || g_showTurbo) || !A.menuOpen) ImGui::CloseCurrentPopup();
+            if (!(A.showCombo || A.showMacro || A.showDip || A.showCheat || g_showKeys || g_showTurbo || g_showHud) || !A.menuOpen) ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         } else ImGui::PopStyleVar();
     }
@@ -3333,6 +3408,7 @@ int main(int, char**) {
     A.paths.nesCore = joinPath(joinPath(joinPath(exeDir(), "Frameworks"), "fceumm_libretro.framework"), "fceumm_libretro");
     A.paths.snesCore = joinPath(joinPath(joinPath(exeDir(), "Frameworks"), "snes9x_libretro.framework"), "snes9x_libretro");
     A.paths.ps1Core = joinPath(joinPath(joinPath(exeDir(), "Frameworks"), "pcsx_rearmed_libretro.framework"), "pcsx_rearmed_libretro");
+    A.paths.coreFbao = joinPath(joinPath(joinPath(exeDir(), "Frameworks"), "fbao_libretro.framework"), "fbao_libretro");   // lõi FBAO (khoá IGW) — chơi một mình
 #endif
     A.paths.system = joinPath(A.base, "system");
     A.paths.saves = joinPath(A.base, "saves");
@@ -3351,6 +3427,9 @@ int main(int, char**) {
     loadExtraKeys();
     A.smooth = A.cfg.get("smooth", "1") == "3" ? 3 : 1;   // chỉ còn Mượt / AI nhẹ (giống app Android)
     A.aspectMode = std::max(0, std::min(3, atoi(A.cfg.get("aspect", "0").c_str())));
+    A.hudHp = A.cfg.get("hud_hp", "1") != "0";       // HUD trợ lý IGS (mặc định bật)
+    A.hudDmg = A.cfg.get("hud_dmg", "1") != "0";
+    A.hudItem = A.cfg.get("hud_item", "1") != "0";
     A.voiceOn = A.cfg.get("voice_on", "1") != "0";
     A.voiceVolume = std::max(0, std::min(200, atoi(A.cfg.get("voice_volume", "100").c_str())));
     A.turboMode = atoi(A.cfg.get("turboMode", "0").c_str());
@@ -3510,6 +3589,7 @@ int main(int, char**) {
                 if (A.screen == App::PLAYING && !typing) {
                     if (ev.key.keysym.sym == SDLK_ESCAPE) A.menuOpen = !A.menuOpen;
                     if (ev.key.keysym.sym == SDLK_F2 && !A.replayOn) doService();
+                    if (ev.key.keysym.sym == SDLK_F4) cycleGameSpeed();   // tăng tốc (bàn phím ngoài) — trên màn hình có nút ảo
                     if (ev.key.keysym.sym == SDLK_F9) { setAspect((A.aspectMode + 1) % 4); toast(std::string("Tỉ lệ màn hình: ") + kAspectNames[A.aspectMode]); }
                 }
             }

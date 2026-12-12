@@ -197,6 +197,30 @@ ImTextureID icon(const std::string& rel) {
     return id;
 }
 
+// HUD vật phẩm IGS: nạp .png theo đường dẫn tuyệt đối (cạnh app), có nhớ đệm riêng theo đường dẫn.
+ImTextureID iconFile(const std::string& path) {
+    auto it = g_icons.find(path);
+    if (it != g_icons.end()) return it->second;
+    ImTextureID id = 0;
+    std::string bytes = g_ren ? fba::readFile(path) : std::string();
+    if (!bytes.empty()) {
+        int w, h, n;
+        unsigned char* px = stbi_load_from_memory((const unsigned char*)bytes.data(), (int)bytes.size(), &w, &h, &n, 4);
+        if (px) {
+            SDL_Texture* t = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+            if (t) {
+                SDL_UpdateTexture(t, nullptr, px, w * 4);
+                SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+                SDL_SetTextureScaleMode(t, SDL_ScaleModeLinear);
+                id = (ImTextureID)(intptr_t)t;
+            }
+            stbi_image_free(px);
+        }
+    }
+    g_icons[path] = id;
+    return id;
+}
+
 void gradient(ImDrawList* dl, ImVec2 a, ImVec2 b, uint32_t c0, uint32_t c1, float rounding, ImDrawFlags flags, bool diagonal) {
     int v0 = dl->VtxBuffer.Size;
     dl->AddRectFilled(a, b, IM_COL32_WHITE, rounding, flags);

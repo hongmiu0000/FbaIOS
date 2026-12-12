@@ -195,6 +195,7 @@ std::vector<RomEntry> scanRoms(const std::string& dir, const GameDb& db) {
 #endif
         e.known = g != nullptr;
         e.title = g ? g->title : e.set;
+        if (!g && Fbao::isSet(e.set)) { e.known = true; e.title = Fbao::title(e.set); }   // bản FBAO (lõi riêng, khoá IGW)
         out.push_back(e);
     }
     std::sort(out.begin(), out.end(), [](const RomEntry& a, const RomEntry& b) { return lower(a.title) < lower(b.title); });

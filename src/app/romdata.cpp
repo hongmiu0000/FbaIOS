@@ -1,4 +1,5 @@
 #include "romdata.h"
+#include "fbao.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -198,7 +199,7 @@ bool hasDrv(const std::string& text) {
 
 bool isCoreOnlyDriver(const std::string& set, const Patches* patches) {
     std::string s = lower(set);
-    if (s == "kovytzy3" || s == "kovpluststd78" || s == "kovshpdde") return true;
+    if (Fbao::isCoreOnly(s)) return true;   // kovytzy3, kovpluststd78, kovshpdde, kovytzyxcs32/34 + bản FBAO
     return patches && patches->coreDrivers().count(s) > 0;
 }
 

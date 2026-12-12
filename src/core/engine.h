@@ -106,6 +106,9 @@ public:
                      std::map<uint32_t, std::string>&& opts);
     void replayStop();
     void replaySpeed(int s) { replaySpeed_.store(s < 1 ? 1 : (s > 8 ? 8 : s)); }
+    /** Tăng tốc game khi chơi một mình (1..8, giống Android 2.0.7). Online / xem lại trận: bỏ qua (luôn 1 / theo replaySpeed). */
+    void gameSpeed(int s) { gameSpeed_.store(s < 1 ? 1 : (s > 8 ? 8 : s)); }
+    int gameSpeed() const { return gameSpeed_.load(); }
     /** "<khung đã chạy>:<tổng khung>:<xong 0/1>" */
     std::string replayStatus();
     /** Xuất video: chạy 1 khung (vòng lặp phải đang tạm dừng), trả ảnh I420 W×H + âm thanh.
@@ -113,6 +116,11 @@ public:
     int replayExportFrame(uint8_t* yuv, int W, int H, int16_t* audio, int maxAudio);
     /** "off" | "wait-state" | "play:<slot>:<stalls>:<leftMask>:<closed>" */
     std::string netStatus();
+
+    // ---- HUD trợ lý game IGW / IGS (đọc RAM nhẹ mỗi khung hình) — giống engine Android ----
+    static constexpr int kHudSize = 128;
+    void setIgsHudProfile(int profile);
+    bool readIgsHud(int32_t* out, int len);
 
 private:
     std::string coreVersion_;
@@ -226,8 +234,27 @@ private:
     void applyNetOptions(const std::string& text, bool allowReset);
     // ---- xem lại trận ----
     std::atomic<bool> replayOn_{false}, replayDone_{false};
+    // ---- HUD IGS ----
+    std::atomic<int> hudProfile_{0};
+    std::mutex hudMu_;
+    int32_t hudBuf_[kHudSize] = {};
+    int32_t hudPendingDmg_[16] = {};
+    int32_t hudPrevHp_[16] = {};
+    int32_t hudMaxHp_[16] = {};
+    uint32_t hudPrevUid_[16] = {};
+    uint32_t hudSeq_ = 0;
+    void updateIgsHud();
+    void resetIgsHud();
+
     std::atomic<int> service_{0};   // >0: đang giữ nút Test (đếm khung)
     std::atomic<int> replaySpeed_{1};
+    std::atomic<int> gameSpeed_{1};
+    /** Hệ số tốc độ đang áp dụng: xem lại dùng replaySpeed_, online luôn 1, còn lại theo gameSpeed_. */
+    int effSpeed() const {
+        if (replayOn_.load(std::memory_order_relaxed)) return replaySpeed_.load(std::memory_order_relaxed);
+        if (netOn_.load(std::memory_order_relaxed)) return 1;
+        return gameSpeed_.load(std::memory_order_relaxed);
+    }
     std::vector<uint32_t> repPads_;
     std::map<uint32_t, std::string> repOpts_;
     std::atomic<uint32_t> repPos_{0};

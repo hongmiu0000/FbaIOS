@@ -570,26 +570,14 @@ static void uiSystemDialogs() {
             strncpy(A.server, g_cfgServer.c_str(), sizeof A.server - 1);
             A.cfg.set("server", A.server); A.cfg.save();
         }
-        if (!g_updVer.empty() && !g_updZip.empty() && cmpVersion(g_updVer, APP_VERSION) > 0 && A.cfg.get("skip_version") != g_updVer) g_updShown = true;
+#ifndef FBA_IOS
+        if (!g_updVer.empty() && !g_updZip.empty() && cmpVersion(g_updVer, APP_VERSION) > 0 && A.cfg.get("skip_version") != g_updVer) g_updShown = true;   // iOS: không báo cập nhật trong app
+#endif
     }
     bool anyPopup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     if (g_updShown && A.screen != App::PLAYING && !anyPopup) { ImGui::OpenPopup("Có bản PC mới"); g_updShown = false; anyPopup = true; }
 #ifdef FBA_IOS
-    fitWindowSize(ImVec2(480, 0));
-    if (ImGui::BeginPopupModal("Có bản PC mới", nullptr, ImGuiWindowFlags_NoResize)) {
-        std::lock_guard<std::mutex> lk(g_updMu);
-        float cw = ImGui::GetContentRegionAvail().x, bw = (cw - 10) / 2;
-        ImGui::PushFont(ui::fontBig()); ui::textCol(ui::HEAD, "iFba Online %s", g_updVer.c_str()); ImGui::PopFont();
-        ui::subText("Bản đang dùng: %s", APP_VERSION);
-        for (auto& n : g_updNotes) { ImGui::PushTextWrapPos(); ImGui::TextWrapped("•  %s", n.c_str()); ImGui::PopTextWrapPos(); }
-        ImGui::Dummy(ImVec2(0, 4));
-        ImGui::PushTextWrapPos(); ui::subText("Tải file .ipa mới rồi cài đè bằng Sideloadly (cùng Apple ID). ROM, save, cài đặt giữ nguyên."); ImGui::PopTextWrapPos();
-        if (ui::orange("Tải bản mới", ImVec2(bw, 42))) { iosOpenUrl(g_updZip); ImGui::CloseCurrentPopup(); }
-        ImGui::SameLine();
-        if (ui::soft("Để sau", ImVec2(bw, 42))) { A.cfg.set("skip_version", g_updVer); A.cfg.save(); ImGui::CloseCurrentPopup(); }
-        ImGui::EndPopup();
-    }
-    if (false)
+    if (false)   // iOS: không có cập nhật trong app (cài qua Sideloadly) — đã bỏ hộp thoại báo bản mới
 #endif
     {
     fitWindowSize(ImVec2(480, 0));
