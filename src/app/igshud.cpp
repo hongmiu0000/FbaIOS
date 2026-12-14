@@ -9,7 +9,7 @@ namespace fba {
 namespace IgsHud {
 namespace {
 
-static const std::set<std::string> YTZY_SETS = {"kovfbaob5", "kovfbaob6", "kovfbaob6_vi"};
+static const std::set<std::string> YTZY_SETS = {"kovfbaob5", "kovfbaob6", "kovfbaob6_vi", "kovfbaob9"};
 static const std::set<std::string> SHP_289_SETS = {"kovfbao26", "kovshpdde"};
 static const std::set<std::string> SHP_SETS = {"kovfbaob2", "kovfbaob3", "kovfbaob8", "kovytzy3", "kovytzyxcs32", "kovytzyxcs34", "kovzscs", "kovytzywscw", "kovqxzbws", "kovshpd3dw"};
 static const std::set<std::string> PLUS_SETS = {"kovfbaob4", "kovpluststd78", "kovplusdora", "kov", "kovbl", "kov8"};

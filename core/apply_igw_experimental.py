@@ -118,7 +118,9 @@ def driver(text):
         '\t}\n'
     )
     old_45_driver = template[:template.index('\t// Unlock all hidden characters')] + old_45_unlock + template[template.index('\tmemset(kovfbao26ExtraRam'):]
-    for old_driver in (old_45_driver, pre_arm32, no_unlock_test, before_audio, previous):
+    # 2026-12-10 version (180 chars, incl. 9 structs that black-screen in stage 1; removed 2026-12-14).
+    old_180_driver = (here / 'patches/kovfbao26_prev_180.txt').read_text(encoding='utf-8')
+    for old_driver in (old_180_driver, old_45_driver, pre_arm32, no_unlock_test, before_audio, previous):
         if old_driver in text:
             return text.replace(old_driver, test_driver, 1)
     if 'BurnDrvkovfbao26 =' in text:
@@ -575,6 +577,38 @@ def tenth_driverlist(text):
         text = text.replace(marker, marker + '\n' + entry, 1)
     return text
 patch(src / 'src/dep/generated/driverlist.h', normalize(tenth_driverlist))
+
+def eleventh_driver(text):
+    template = (here / 'patches/kovfbaob9.cpp').read_text(encoding='utf-8').replace('\r\n', '\n')
+    if template.rstrip('\n') in text:
+        return text
+    marker = '// Experimental IGW conversion driver for 6df267f8.cyca (kovytzyws_xydb / Yitong Zhongyuan 3 Classic).'
+    idx = text.find(marker)
+    if idx != -1:
+        drv = text.find('struct BurnDriver BurnDrvkovfbaob9', idx)
+        if drv != -1:
+            end = text.find('\n};', drv)
+            if end != -1:
+                return text[:idx] + template.rstrip('\n') + text[end + 3:]
+    if 'BurnDrvkovfbaob9 =' in text:
+        raise ValueError('Existing eleventh IGW driver does not match the template')
+    return text.rstrip('\n') + '\n\n' + template.rstrip('\n') + '\n'
+patch(driver_path, normalize(eleventh_driver))
+
+def eleventh_driverlist(text):
+    markers = [
+        ('DRV\t\tBurnDrvkov2pshjzv;', 'DRV\t\tBurnDrvkovfbaob9;'),
+        ('\t&BurnDrvkov2pshjzv,\t\t// Tenth IGW conversion (experimental)', '\t&BurnDrvkovfbaob9,\t\t// Eleventh IGW conversion (experimental)'),
+        ('\t{ "kov2pshjzv", "pgm/d_pgm.cpp"},', '\t{ "kovfbaob9", "pgm/d_pgm.cpp"},'),
+    ]
+    for marker, entry in markers:
+        if text.count(entry) == 1:
+            continue
+        if text.count(marker) != 1 or entry in text:
+            raise ValueError('Unexpected eleventh IGW driver list marker')
+        text = text.replace(marker, marker + '\n' + entry, 1)
+    return text
+patch(src / 'src/dep/generated/driverlist.h', normalize(eleventh_driverlist))
 
 def igw_lock_core(text):
     if 'igw_host_bound_ok' in text:

@@ -94,8 +94,8 @@ static INT32 kovfbao26Init()
 	// characters are only added later from progression flags / input codes (0x552eca,
 	// 0x6b80c0, 0x6b8204). Poking the RAM table alone crashes on stage start because the
 	// table is rebuilt, so put every entry into the default table itself.
-	// 45 progression/IGW hidden chars + 22 remaining playable structs (Lu Bu D, 7 bosses,
-	// 5 orphan variants, 9 mid-battle forms): A 36 -> 42, B 36 -> 43, C 36 -> 50, D 5 -> 45 (180 total).
+	// 45 progression/IGW hidden chars + 13 remaining playable structs (2026-12-14: 9 of the 22 added
+	// on 2026-12-10 removed, they black-screen in stage 1): A 36 -> 42, B 36 -> 43, C 36 -> 41, D 5 -> 45 (171 total).
 	// Slot must still be empty, otherwise nothing is changed.
 	{
 		static const UINT32 hidden[][2] = {
@@ -114,16 +114,16 @@ static INT32 kovfbao26Init()
 			{ 0x4d12f4, 0x60a4e0 }, { 0x4d12fc, 0x60cf90 }, { 0x4d1300, 0x608bc0 },
 			{ 0x4d130c, 0x733480 }, { 0x4d1310, 0x758a40 }, { 0x4d1314, 0x73e3b0 },
 			{ 0x4d1318, 0x7459d0 }, { 0x4d1324, 0x7573e0 }, { 0x4d132c, 0x75ac10 },
-			// Remaining playable structs present in ROM (Lu Bu D, 7 bosses, 5 orphan variants, 9 mid-battle forms)
+			// Remaining playable structs present in ROM, kept only where harness-tested (2026-12-14):
+			// Lu Bu D, bosses / orphan variants / mid-battle forms that survive story stage 1.
 			{ 0x4d1080, 0x3dcdc0 }, { 0x4d114c, 0x4b69d0 }, { 0x4d1150, 0x4e2680 },
-			{ 0x4d1218, 0x639d00 }, { 0x4d121c, 0x633c00 },
-			{ 0x4d1220, 0x4f9c80 }, { 0x4d1224, 0x49f700 }, { 0x4d1228, 0x1116b2 },
-			{ 0x4d122c, 0x113d4a }, { 0x4d1230, 0x1161f4 }, { 0x4d1234, 0x127efc },
-			{ 0x4d1238, 0x10193e },
-			{ 0x4d1250, 0x38a4c4 }, { 0x4d1254, 0x48a980 }, { 0x4d1258, 0x3e5790 },
-			{ 0x4d125c, 0x4bb000 }, { 0x4d1260, 0x38dbb2 },
-			{ 0x4d12b0, 0x681d00 }, { 0x4d12d8, 0x3e56e0 }, { 0x4d12e4, 0x6ff700 },
-			{ 0x4d12e8, 0x4d0000 }, { 0x4d12ec, 0x61b6b0 },
+			{ 0x4d1218, 0x639d00 }, { 0x4d121c, 0x633c00 }, { 0x4d1220, 0x4f9c80 },
+			{ 0x4d1258, 0x3e5790 }, { 0x4d1260, 0x38dbb2 }, { 0x4d12b0, 0x681d00 },
+			{ 0x4d12d8, 0x3e56e0 }, { 0x4d12e4, 0x6ff700 }, { 0x4d12e8, 0x4d0000 },
+			{ 0x4d12ec, 0x61b6b0 },
+			// Removed 2026-12-14: 0x4d1224/28/2c/30/34/38, 0x4d1250/54/5c (C slots 36-41, 47, 48, 50 = menu C36-41, C46, C47, C49).
+			// Their action/picture tables are too short: in story stage 1 the game asks for a picture index
+			// past the end (0x16a63e), shows its debug "ROLE ... PIC=" halt (0x16a6d6) and waits => black screen.
 		};
 		const INT32 n = sizeof(hidden) / sizeof(hidden[0]);
 		bool clean = true;
@@ -136,10 +136,7 @@ static INT32 kovfbao26Init()
 					PGM68KROM[(hidden[i][0] - 0x100000 + j) ^ 1] = (hidden[i][1] >> (24 - j * 8)) & 0xff;
 			// Boss/orphan structs with rank byte +5 == 0 need 1..4 so 0x544e22 (subq #1) stays in bounds.
 			static const UINT32 rankFix[][2] = {
-				{ 0x4f9c80, 3 }, { 0x49f700, 3 }, { 0x1116b2, 3 }, { 0x113d4a, 3 },
-				{ 0x1161f4, 3 }, { 0x127efc, 3 }, { 0x10193e, 3 }, { 0x38a4c4, 3 },
-				{ 0x48a980, 3 }, { 0x3e5790, 3 }, { 0x4bb000, 3 }, { 0x38dbb2, 3 },
-				{ 0x4d0000, 4 }, { 0x61b6b0, 4 },
+				{ 0x4f9c80, 3 }, { 0x3e5790, 3 }, { 0x38dbb2, 3 }, { 0x4d0000, 4 }, { 0x61b6b0, 4 },
 			};
 			for (UINT32 i = 0; i < sizeof(rankFix) / sizeof(rankFix[0]); i++) {
 				INT32 off = (rankFix[i][0] + 5 - 0x100000) ^ 1;

@@ -1,4 +1,7 @@
 // Experimental IGW conversion driver for Tam Quoc Chien Ky 2 - Suong Han Cuu Chau (Noi trac V).
+// 2026-12-14: zip re-cut from the IGW stream (old cut was shifted: a1200 +24, a1201 +16, a1202 +8,
+// a1204 -8 incl. 8-byte entry header, a1205 = header + 1.8 MB + sound junk) => a1200..a1202 = kov2p originals,
+// a1204 = kov2pshjz release CRC, a1205 trimmed to 2 MB.
 
 static struct BurnRomInfo kov2pshjzvBiosRomDesc[] = {
 	{ "shjz_t01s_b.rom",			0x200000, 0x715dfb69, BRF_GRA | BRF_BIOS },	// 0x80 - 8x8 Text Layer Tiles
@@ -13,12 +16,12 @@ static struct BurnRomInfo kov2pshjzvRomDesc[] = {
 
 	{ "shjz_t1200.u21",				0x800000, 0xe2455a70, 2 | BRF_GRA },
 
-	{ "pgm_a1200.u1",				0x800000, 0xecc63829, 3 | BRF_GRA },
-	{ "pgm_a1201.u4",				0x800000, 0x0b229464, 3 | BRF_GRA },
-	{ "pgm_a1202.u6",				0x800000, 0x54c43dd3, 3 | BRF_GRA },
+	{ "pgm_a1200.u1",				0x800000, 0xceeb81d8, 3 | BRF_GRA },
+	{ "pgm_a1201.u4",				0x800000, 0x21063ca7, 3 | BRF_GRA },
+	{ "pgm_a1202.u6",				0x800000, 0x4bb92fae, 3 | BRF_GRA },
 	{ "pgm_a1203.u8",				0x800000, 0xe73cb627, 3 | BRF_GRA },
-	{ "shjz_a1204.u10",				0x200000, 0xb5ce01b7, 3 | BRF_GRA },
-	{ "shjz_a1205.u11",				0x800000, 0x471226ba, 3 | BRF_GRA },
+	{ "shjz_a1204.u10",				0x200000, 0xb767c89e, 3 | BRF_GRA },
+	{ "shjz_a1205.u11",				0x200000, 0x6931b40f, 3 | BRF_GRA },
 
 	{ "pgm_b1200.u5",				0x800000, 0xbed7d994, 4 | BRF_GRA },
 	{ "shjz_b1201.u7",				0x800000, 0xbb88684a, 4 | BRF_GRA },

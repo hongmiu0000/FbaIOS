@@ -21,6 +21,7 @@ inline const std::vector<std::pair<std::string, std::string>>& titles() {
         {"kovfbaob7", "Thống nhất Trung Nguyên 4"},
         {"kovfbaob8", "Tam quốc chiến kỷ Anh Hùng Lục V:1.09"},
         {"kov2pshjzv", "Tam quốc chiến kỷ 2 - Sương Hàn Cửu Châu (Nội trắc V)"},
+        {"kovfbaob9", "Tam quốc chiến kỷ Nhất Thống Trung Nguyên 3 (Kinh điển)"},
     };
     return t;
 }
@@ -51,6 +52,7 @@ inline std::string saveSub(const std::string& set) {
     if (s == "kovfbaob7") return "fbao-b7-cn";
     if (s == "kovfbaob8") return "fbao-b8-cn";
     if (s == "kov2pshjzv") return "fbao-shjzv";
+    if (s == "kovfbaob9") return "fbao-b9-cn";
     return "";
 }
 
